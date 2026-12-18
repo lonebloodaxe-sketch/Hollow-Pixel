@@ -1813,7 +1813,12 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 	local scene = stage:newScene(P.Black)
 
 	---------------------------------------------------------------- theme
-	RaceSelect.backdrop(scene, race.Backdrop, 1)
+	local bg = RaceSelect.backdrop(scene, race.Backdrop, 1)
+	-- The options panel covers the left; keep the moon on the right.
+	local moon = bg:FindFirstChild("Moon")
+	if moon and moon:IsA("GuiObject") then
+		moon.Position = UDim2.fromScale(0.9, moon.Position.Y.Scale)
+	end
 	local veil = Instance.new("Frame")
 	veil.Size = UDim2.fromScale(1, 1)
 	veil.BackgroundColor3 = Color3.new(0, 0, 0)
@@ -1887,7 +1892,7 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 		local a: Character.Controller
 		if showingBeast then
 			a = Character.beast(Character.form(look).Image, "right")
-			Stage.place(a.root, Vector2.new(0.5, 1), avatarPos + UDim2.fromScale(0, 0.04), UDim2.fromScale(1, 0.62), 5)
+			Stage.place(a.root, Vector2.new(0.5, 1), avatarPos, UDim2.fromScale(1, 0.56), 5)
 			formCaption.Text = "HOLLOW FORM"
 		else
 			a = Character.new(look, race.Id)
@@ -2642,6 +2647,7 @@ function RaceSelect.backdrop(parent: GuiObject, kind: string, z: number): Frame
 	if kind == "City" then
 		Stage.gradient(bg, P.Night, P.SpiritDeep)
 		local moon = Pixel.sprite(Pixel.circle(16, "W", "b"), C, bg)
+		moon.Name = "Moon"
 		Stage.place(moon, Vector2.new(0.5, 0.5), UDim2.fromScale(0.88, 0.12), UDim2.fromScale(0.4, 0.16), z)
 		local ruins = Pixel.sprite(Pixel.ruins(40, 14, 3), Pixel.colorsWith(C, {
 			G = Color3.fromRGB(120, 124, 140),
@@ -2651,6 +2657,7 @@ function RaceSelect.backdrop(parent: GuiObject, kind: string, z: number): Frame
 	elseif kind == "Desert" then
 		Stage.gradient(bg, Color3.fromRGB(6, 4, 10), Color3.fromRGB(50, 10, 30))
 		local moon = Pixel.sprite(Pixel.crescent(16, "W", "b"), C, bg)
+		moon.Name = "Moon"
 		Stage.place(moon, Vector2.new(0.5, 0.5), UDim2.fromScale(0.1, 0.12), UDim2.fromScale(0.35, 0.15), z)
 		local dunes = Pixel.sprite(Pixel.dunes(40, 14, 5), C, bg)
 		Stage.place(dunes, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 1), UDim2.fromScale(1.05, 0.5), z)

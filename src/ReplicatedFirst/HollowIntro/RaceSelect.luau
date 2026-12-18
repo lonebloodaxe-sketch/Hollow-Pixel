@@ -32,6 +32,7 @@ function RaceSelect.backdrop(parent: GuiObject, kind: string, z: number): Frame
 	if kind == "City" then
 		Stage.gradient(bg, P.Night, P.SpiritDeep)
 		local moon = Pixel.sprite(Pixel.circle(16, "W", "b"), C, bg)
+		moon.Name = "Moon"
 		Stage.place(moon, Vector2.new(0.5, 0.5), UDim2.fromScale(0.88, 0.12), UDim2.fromScale(0.4, 0.16), z)
 		local ruins = Pixel.sprite(Pixel.ruins(40, 14, 3), Pixel.colorsWith(C, {
 			G = Color3.fromRGB(120, 124, 140),
@@ -41,6 +42,7 @@ function RaceSelect.backdrop(parent: GuiObject, kind: string, z: number): Frame
 	elseif kind == "Desert" then
 		Stage.gradient(bg, Color3.fromRGB(6, 4, 10), Color3.fromRGB(50, 10, 30))
 		local moon = Pixel.sprite(Pixel.crescent(16, "W", "b"), C, bg)
+		moon.Name = "Moon"
 		Stage.place(moon, Vector2.new(0.5, 0.5), UDim2.fromScale(0.1, 0.12), UDim2.fromScale(0.35, 0.15), z)
 		local dunes = Pixel.sprite(Pixel.dunes(40, 14, 5), C, bg)
 		Stage.place(dunes, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 1), UDim2.fromScale(1.05, 0.5), z)

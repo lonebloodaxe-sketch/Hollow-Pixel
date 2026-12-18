@@ -192,8 +192,8 @@ end
 ---------------------------------------------------------------------------
 
 -- One reroll card: title, name in its rarity colour, effect, REROLL.
-local function rollCard(stage: any, parent: Instance, y: number, title: string, accent: Color3, get: () -> any?, describe: (any) -> string, left: () -> number, spend: () -> (), roll: () -> any, list: { any }): Item
-	local card, cardStroke = Stage.panel(parent, UDim2.fromScale(0.05, y), UDim2.fromScale(0.9, 0.22), 12)
+local function rollCard(stage: any, parent: Instance, y: number, h: number, title: string, accent: Color3, get: () -> any?, describe: (any) -> string, left: () -> number, spend: () -> (), roll: () -> any, list: { any }): Item
+	local card, cardStroke = Stage.panel(parent, UDim2.fromScale(0.05, y), UDim2.fromScale(0.9, h), 12)
 	card.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
 	Stage.label(card, title, UDim2.fromScale(0.03, 0.08), UDim2.fromScale(0.5, 0.14), P.Bone, 13)
 	local name = Stage.label(card, "", UDim2.fromScale(0.03, 0.28), UDim2.fromScale(0.6, 0.22), P.White, 13)
@@ -260,12 +260,18 @@ local function characterScreen(stage: any, ctx: any)
 	centered(Stage.label(panel, "REROLLS ARE FOR THIS SESSION ONLY. MORE IN THE SHOP.", UDim2.fromScale(0.5, 0.1), UDim2.fromScale(0.9, 0.022), P.Bone, 12))
 	-- Roll odds, shown up front.
 	local odds = Lineage.odds("clan")
-	centered(Stage.label(panel, string.format("ODDS: COMMON %d%%  RARE %d%%  EPIC %d%%  LEGENDARY %d%%", odds.Common or 0, odds.Rare or 0, odds.Epic or 0, odds.Legendary or 0), UDim2.fromScale(0.5, 0.86), UDim2.fromScale(0.9, 0.02), P.Bone, 12))
+	centered(Stage.label(panel, string.format("ODDS: COMMON %d%%  RARE %d%%  EPIC %d%%  LEGENDARY %d%%", odds.Common or 0, odds.Rare or 0, odds.Epic or 0, odds.Legendary or 0), UDim2.fromScale(0.5, 0.855), UDim2.fromScale(0.9, 0.02), P.Bone, 12))
 
 	local done = false
 	local items: { Item } = {}
 	local look = ctx.look()
-	table.insert(items, rollCard(stage, panel, 0.14, "CLAN LINEAGE", accent, function()
+	-- Cards share the space between the heading and the odds line.
+	local cardCount = if race.Id == "Quincy" then 3 else 2
+	local cardH = 0.68 / cardCount - 0.03
+	local function cardY(i: number): number
+		return 0.14 + (i - 1) * (cardH + 0.03)
+	end
+	table.insert(items, rollCard(stage, panel, cardY(1), cardH, "CLAN LINEAGE", accent, function()
 		return Lineage.find("clan", look.clan)
 	end, function(e)
 		return e.Text
@@ -279,7 +285,7 @@ local function characterScreen(stage: any, ctx: any)
 		ctx.saveAttributes()
 		return r
 	end, Lineage.list("clan")))
-	table.insert(items, rollCard(stage, panel, 0.39, "WEAPON RELEASE", accent, function()
+	table.insert(items, rollCard(stage, panel, cardY(2), cardH, "WEAPON RELEASE", accent, function()
 		return Lineage.find("release", look.release)
 	end, function(e)
 		return Lineage.releaseText(e)
@@ -294,7 +300,7 @@ local function characterScreen(stage: any, ctx: any)
 		return r
 	end, Lineage.list("release")))
 	if race.Id == "Quincy" then
-		table.insert(items, rollCard(stage, panel, 0.64, "STAR SIGIL (THIRD FORM)", accent, function()
+		table.insert(items, rollCard(stage, panel, cardY(3), cardH, "STAR SIGIL (THIRD FORM)", accent, function()
 			return ctx.sigil()
 		end, function(e)
 			return e.Text .. ", " .. e.Finisher.Name
@@ -307,7 +313,7 @@ local function characterScreen(stage: any, ctx: any)
 		end, CombatConfig.Mastery.Sigils))
 	end
 	if race.Id == "Hollow" and not ctx.evolved() then
-		centered(Stage.label(panel, "A HOLLOW USES ITS WEAPON RELEASE ONCE IT EVOLVES", UDim2.fromScale(0.5, 0.66), UDim2.fromScale(0.9, 0.022), P.Bone, 12))
+		centered(Stage.label(panel, "A HOLLOW USES ITS WEAPON RELEASE ONCE IT EVOLVES", UDim2.fromScale(0.5, 0.825), UDim2.fromScale(0.9, 0.02), P.Bone, 12))
 	end
 
 	local back, backStroke = Stage.button(panel, "< BACK", UDim2.fromScale(0.3, 0.89), UDim2.fromScale(0.4, 0.07), 12)
@@ -445,12 +451,12 @@ local function entries(ctx: any): { Entry }
 	local evolved = ctx.evolved()
 	local tower = CombatConfig.Modes.Tower
 	local list: { Entry } = {
-		{ id = "training", title = "TRAINING", text = "SPAR WITH A WEAKENED HOLLOW", enabled = true },
-		{ id = "arena", title = "ARENA", text = string.format("BACK-TO-BACK BOUTS, REWARDS GROW. BEST STREAK %d", Session.arenaBest), enabled = true },
+		{ id = "training", title = "TRAINING", text = "SPAR WITH A WEAK HOLLOW", enabled = true },
+		{ id = "arena", title = "ARENA", text = string.format("BOUT AFTER BOUT. BEST STREAK %d", Session.arenaBest), enabled = true },
 		{
 			id = "tower",
 			title = "THE TOWER",
-			text = if Session.towerFloor > tower.Floors then "CLEARED. ALL 100 FLOORS" else string.format("FLOOR %d / %d. A BOSS EVERY %d FLOORS", Session.towerFloor, tower.Floors, tower.BossEvery),
+			text = if Session.towerFloor > tower.Floors then "ALL 100 FLOORS CLEARED" else string.format("NEXT: FLOOR %d / %d", Session.towerFloor, tower.Floors),
 			enabled = Session.towerFloor <= tower.Floors,
 		},
 	}
@@ -460,7 +466,7 @@ local function entries(ctx: any): { Entry }
 		table.insert(list, {
 			id = "evolution",
 			title = "EVOLUTION",
-			text = if ready then "TRIAL READY: FACE THE ALPHA" else string.format("DEVOUR HOLLOWS %d/%d TO FACE THE ALPHA", Session.wildWins, need),
+			text = if ready then "TRIAL READY: FACE THE ALPHA" else string.format("HOLLOWS DEVOURED %d/%d", Session.wildWins, need),
 			enabled = ready,
 		})
 	end
@@ -474,13 +480,13 @@ local function entries(ctx: any): { Entry }
 	elseif Session.masteryUnlocked then
 		mText, mOk = m.Title .. ": UNLOCKED", false
 	elseif Session.towerFloor > mastery.RequireFloor then
-		mText, mOk = m.Title .. ": TRIAL READY, FACE KAZEA", true
+		mText, mOk = m.Title .. ": FACE KAZEA", true
 	else
-		mText, mOk = string.format("%s: REACH TOWER FLOOR %d", m.Title, mastery.RequireFloor), false
+		mText, mOk = string.format("%s: TOWER FLOOR %d", m.Title, mastery.RequireFloor), false
 	end
 	table.insert(list, { id = "mastery", title = "MASTERY", text = mText, enabled = mOk })
-	table.insert(list, { id = "shop", title = "SHOP", text = "REROLLS AND CHARMS FOR SOUL SHARDS", enabled = true })
-	table.insert(list, { id = "character", title = "CHARACTER", text = "YOUR CLAN, RELEASE AND REROLLS", enabled = true })
+	table.insert(list, { id = "shop", title = "SHOP", text = "REROLLS AND CHARMS", enabled = true })
+	table.insert(list, { id = "character", title = "CHARACTER", text = "CLAN, RELEASE, REROLLS", enabled = true })
 	return list
 end
 
@@ -546,20 +552,20 @@ function Menu.run(ctx: any): string
 		local scene = backdrop(stage)
 		playerCard(scene, ctx)
 
-		local title = Stage.label(scene, Config.Title, UDim2.fromScale(0.43, 0.1), UDim2.fromScale(0.5, 0.05), P.White, 6)
+		local title = Stage.label(scene, Config.Title, UDim2.fromScale(0.43, 0.1), UDim2.fromScale(0.5, 0.045), P.White, 6)
 		outline(title, 3)
-		Stage.label(scene, "CHOOSE WHERE TO GO", UDim2.fromScale(0.43, 0.165), UDim2.fromScale(0.5, 0.022), P.Bone, 6)
+		Stage.label(scene, "CHOOSE WHERE TO GO", UDim2.fromScale(0.43, 0.155), UDim2.fromScale(0.5, 0.02), P.Bone, 6)
 
 		local list = entries(ctx)
 		local chosen: string? = nil
 		local items: { Item } = {}
-		local rowH = 0.7 / #list
+		local rowH = 0.74 / #list
 		for i, entry in list do
-			local b, stroke = Stage.button(scene, "", UDim2.fromScale(0.43, 0.22 + (i - 1) * rowH), UDim2.fromScale(0.53, rowH - 0.012), 7)
+			local b, stroke = Stage.button(scene, "", UDim2.fromScale(0.43, 0.19 + (i - 1) * rowH), UDim2.fromScale(0.53, rowH - 0.01), 7)
 			b.TextTransparency = 1
-			local t = Stage.label(b, entry.title, UDim2.fromScale(0.04, 0.14), UDim2.fromScale(0.6, 0.38), if entry.enabled then P.White else GREY, 8)
+			local t = Stage.label(b, entry.title, UDim2.fromScale(0.03, 0.1), UDim2.fromScale(0.6, 0.36), if entry.enabled then P.White else GREY, 8)
 			outline(t)
-			Stage.label(b, entry.text, UDim2.fromScale(0.04, 0.6), UDim2.fromScale(0.92, 0.24), if entry.enabled then P.Bone else GREY, 8)
+			Stage.label(b, entry.text, UDim2.fromScale(0.03, 0.56), UDim2.fromScale(0.94, 0.32), if entry.enabled then P.Bone else GREY, 8)
 			table.insert(items, {
 				button = b,
 				stroke = stroke,

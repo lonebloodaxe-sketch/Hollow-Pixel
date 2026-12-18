@@ -143,7 +143,12 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 	local scene = stage:newScene(P.Black)
 
 	---------------------------------------------------------------- theme
-	RaceSelect.backdrop(scene, race.Backdrop, 1)
+	local bg = RaceSelect.backdrop(scene, race.Backdrop, 1)
+	-- The options panel covers the left; keep the moon on the right.
+	local moon = bg:FindFirstChild("Moon")
+	if moon and moon:IsA("GuiObject") then
+		moon.Position = UDim2.fromScale(0.9, moon.Position.Y.Scale)
+	end
 	local veil = Instance.new("Frame")
 	veil.Size = UDim2.fromScale(1, 1)
 	veil.BackgroundColor3 = Color3.new(0, 0, 0)
@@ -217,7 +222,7 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 		local a: Character.Controller
 		if showingBeast then
 			a = Character.beast(Character.form(look).Image, "right")
-			Stage.place(a.root, Vector2.new(0.5, 1), avatarPos + UDim2.fromScale(0, 0.04), UDim2.fromScale(1, 0.62), 5)
+			Stage.place(a.root, Vector2.new(0.5, 1), avatarPos, UDim2.fromScale(1, 0.56), 5)
 			formCaption.Text = "HOLLOW FORM"
 		else
 			a = Character.new(look, race.Id)

@@ -178,6 +178,13 @@ local function setBar(track: Frame, value: number, max: number)
 	Pixel.tween(fill, 0.3, { Size = UDim2.fromScale(math.clamp(value / max, 0, 1), 1) })
 end
 
+local function outlineLabel(l: TextLabel, thickness: number?): UIStroke
+	local s = Instance.new("UIStroke")
+	s.Thickness = thickness or 2
+	s.Parent = l
+	return s
+end
+
 type EncounterOptions = {
 	title: string?,
 	tutorial: boolean?, -- KAZEA's tips during the fight
@@ -275,6 +282,26 @@ local function runEncounter(enemy: any, opts: EncounterOptions): (string, string
 	local logStroke = Instance.new("UIStroke")
 	logStroke.Thickness = 2
 	logStroke.Parent = log
+
+	-- The mode stays on screen above the log.
+	local modeTag = Stage.label(scene, opts.title or "", UDim2.fromScale(0.5, 0.145), UDim2.fromScale(0.3, 0.022), P.Gold, 14)
+	modeTag.AnchorPoint = Vector2.new(0.5, 0)
+	modeTag.TextXAlignment = Enum.TextXAlignment.Center
+	outlineLabel(modeTag)
+
+	-- A big line in the middle of the screen that fades (third forms).
+	local function banner(text: string, color: Color3)
+		local b = Stage.label(scene, text, UDim2.fromScale(0.5, 0.34), UDim2.fromScale(0.8, 0.06), color, 18)
+		b.AnchorPoint = Vector2.new(0.5, 0.5)
+		b.TextXAlignment = Enum.TextXAlignment.Center
+		local stroke = outlineLabel(b, 3)
+		task.delay(1.6, function()
+			Pixel.tween(b, 0.6, { TextTransparency = 1 })
+			Pixel.tween(stroke, 0.6, { Transparency = 1 })
+			task.wait(0.6)
+			b:Destroy()
+		end)
+	end
 
 	-- Tutorial: KAZEA's tip for the current situation, under the log.
 	local tip = Stage.label(scene, "", UDim2.fromScale(0.5, 0.225), UDim2.fromScale(0.8, 0.026), P.Gold, 14)
@@ -482,7 +509,7 @@ local function runEncounter(enemy: any, opts: EncounterOptions): (string, string
 					local key = masteryKey()
 					local m = key and (CombatConfig.Mastery.Forms :: any)[key]
 					if m then
-						log.Text = "THIRD FORM: " .. m.Title
+						banner("THIRD FORM: " .. m.Title, P.Gold)
 					end
 				end
 			elseif e.kind == "releaseEnd" then
@@ -659,7 +686,7 @@ local function countWin(enemy: any)
 	end
 end
 
-local function rewardLines(amount: number, bonusXp: number?): { string }
+local function rewardLines(amount: number, bonusXp: number?, hideProgress: boolean?): { string }
 	Session.shards += amount
 	local lines = { string.format("+%d SOUL SHARDS  (%d)", amount, Session.shards) }
 	local L = CombatConfig.Levels
@@ -675,7 +702,7 @@ local function rewardLines(amount: number, bonusXp: number?): { string }
 	else
 		table.insert(lines, string.format("+%d XP  (LEVEL %d, %d/%d)", gained, Session.level, Session.xp, L.XpPerLevel))
 	end
-	if form and not evolved then
+	if form and not evolved and not hideProgress then
 		local need = Evolution.WinsNeeded
 		table.insert(lines, if Session.wildWins >= need then "THE ALPHA CAN SMELL YOU NOW" else string.format("HOLLOWS DEVOURED %d/%d", Session.wildWins, need))
 	end
@@ -693,7 +720,7 @@ local function fight(enemy: any, title: string, reward: number, win: { { string 
 				return {}
 			end
 			countWin(enemy)
-			return rewardLines(reward, bonusXp)
+			return rewardLines(reward, bonusXp, (enemy.Source or enemy) == Evolution.Boss)
 		end,
 	})
 end
