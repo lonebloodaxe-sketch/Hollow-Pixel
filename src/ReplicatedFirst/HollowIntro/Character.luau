@@ -181,11 +181,11 @@ function Character.new(look: Look, raceId: string, outfitImage: string?): Contro
 	return controller(root, rig, 1)
 end
 
--- A Hollow beast (Config.HollowForms index, or any Config.Images key via
--- imageKey). face: "right" for the player's side, "left" for enemies.
-function Character.beast(imageKey: string, face: string): Controller
+-- A Hollow beast: imageKey is a Config.Images key. face: "right" for the
+-- player's side, "left" for enemies. tint multiplies the art's colours.
+function Character.beast(imageKey: string, face: string, tint: Color3?): Controller
 	local root, rig = shell(1)
-	local img = Stage.character(imageKey, { face = face })
+	local img = Stage.character(imageKey, { face = face, tint = tint })
 	img.Size = UDim2.fromScale(1, 1)
 	img.ZIndex = 1
 	img.Parent = rig

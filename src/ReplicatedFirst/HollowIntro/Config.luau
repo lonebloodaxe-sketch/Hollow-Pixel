@@ -416,8 +416,8 @@ Config.Character = {
 		{ Name = "ROSE", Color = Color3.fromRGB(255, 150, 190) },
 		{ Name = "UMBER", Color = Color3.fromRGB(150, 100, 70) },
 	},
-	-- Each race wears its own set. A Hollow's clothing is what it wears
-	-- once it evolves into an Arrancar.
+	-- Each race wears its own set. A Hollow picks its clothing only once it
+	-- has evolved into an Arrancar.
 	Clothing = {
 		Shinigami = {
 			{ Name = "DUTY ROBE", Image = "rbxassetid://128567989103628" },
@@ -449,7 +449,8 @@ Config.Character = {
 }
 
 -- Hollow beast forms a Hollow player picks from. The player fights as the
--- beast until it evolves into an Arrancar. Image: key in Config.Images
+-- beast until it beats its evolution boss and becomes an Arrancar for good
+-- (CombatConfig.Evolution). The form's bonus stays after evolving. Image: key in Config.Images
 -- (the art faces left and is mirrored for the player's side).
 -- Bonus is applied by HollowCombat/CombatEngine:
 --   Hp, Sp: added to the maximum. SpRegen: added per turn.
@@ -495,6 +496,7 @@ Config.Hints = {
 	Race = "< > CHOOSE    ENTER / A  SELECT",
 	RaceSelected = "ENTER / A  CONFIRM    BACKSPACE / B  BACK",
 	Customize = "^ v TAB    < > PICK    ENTER / A  CONFIRM    BACKSPACE / B  RACE",
+	Evolve = "^ v TAB    < > PICK    ENTER / A  CONFIRM",
 }
 
 return Config

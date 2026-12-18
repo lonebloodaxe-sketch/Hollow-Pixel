@@ -2,8 +2,10 @@
 -- Left: tabs (HAIR, HAIR COLOR, CLOTHING, and FORM for a Hollow) over a
 -- grid of picture icons. Right: the full illustrated character, idling,
 -- attacking on its own every few seconds or when clicked.
--- Clothing is the chosen race's own set. A Hollow also picks a beast form
--- with its own stat bonuses; its hair and clothing are its Arrancar look.
+-- Clothing is the chosen race's own set. A Hollow starts with only a beast
+-- form (with its own stat bonuses). Once it beats its evolution boss it
+-- becomes an Arrancar for good, and combat opens this screen in "evolve"
+-- mode to create its human look (hair, colour, Hollow clothing).
 -- Controls: Up/Down (W/S, D-pad) change tab, Left/Right (A/D) pick,
 -- Enter/Space/gamepad A confirm, Backspace/gamepad B change race; or click.
 -- Nothing here is saved; see docs/intro.md.
@@ -34,7 +36,9 @@ type Tab = {
 	icon: (Instance, number, Character.Look, number) -> (), -- (cell, index, look, z)
 }
 
-local function tabsFor(raceId: string): { Tab }
+export type Mode = "start" | "evolve"
+
+local function tabsFor(raceId: string, mode: Mode): { Tab }
 	local outfits = Character.outfits(raceId)
 	local tabs: { Tab } = {
 		{
@@ -80,7 +84,9 @@ local function tabsFor(raceId: string): { Tab }
 			end,
 		},
 	}
-	if raceId == "Hollow" then
+	if raceId == "Hollow" and mode == "start" then
+		-- A Hollow has no human look until it evolves.
+		tabs = {}
 		table.insert(tabs, 1, {
 			name = "FORM",
 			field = "form",
@@ -102,13 +108,15 @@ local function tabsFor(raceId: string): { Tab }
 	return tabs
 end
 
-function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?): Result
+function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?, mode: Mode?): Result
+	local screenMode: Mode = mode or "start"
+	local evolving = screenMode == "evolve"
 	stage:setCinematic(false)
 	local race = Config.Races[raceIndex]
 	local accent: Color3 = race.Accent
 	local isHollow = race.Id == "Hollow"
 	local look: Character.Look = Character.sanitize(startLook, race.Id)
-	local tabs = tabsFor(race.Id)
+	local tabs = tabsFor(race.Id, screenMode)
 
 	local scene = stage:newScene(P.Black)
 
@@ -192,7 +200,7 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 		else
 			a = Character.new(look, race.Id)
 			Stage.place(a.root, Vector2.new(0.5, 1), avatarPos, UDim2.fromScale(1, 0.74), 5)
-			formCaption.Text = if isHollow then "AFTER IT EVOLVES: " .. (race.Evolution or "") else race.Tagline
+			formCaption.Text = if isHollow then (race.Evolution or "ARRANCAR") else race.Tagline
 		end
 		a.root.Parent = scene
 		avatar = a
@@ -261,7 +269,7 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 	local menu, menuStroke = Stage.panel(scene, UDim2.fromScale(0.04, 0.07), UDim2.fromScale(0.42, 0.84), 6)
 	menu.BackgroundTransparency = 0.15
 	menuStroke.Color = Color3.fromRGB(90, 90, 102)
-	local heading = Stage.label(menu, "CREATE YOUR CHARACTER", UDim2.fromScale(0.05, 0.03), UDim2.fromScale(0.9, 0.04), P.White, 7)
+	local heading = Stage.label(menu, if evolving then "YOUR " .. (race.Evolution or "ARRANCAR") .. " FORM" elseif isHollow then "CHOOSE YOUR BEAST" else "CREATE YOUR CHARACTER", UDim2.fromScale(0.05, 0.03), UDim2.fromScale(0.9, 0.04), P.White, 7)
 	local headingStroke = Instance.new("UIStroke")
 	headingStroke.Thickness = 2
 	headingStroke.Parent = heading
@@ -328,7 +336,7 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 			pickLine1.TextColor3 = Color3.fromRGB(120, 230, 140)
 			pickLine2.TextColor3 = Color3.fromRGB(120, 230, 140)
 		else
-			pickLine1.Text = if tab.field == "outfit" and isHollow then "WORN ONCE IT EVOLVES INTO AN ARRANCAR" else ""
+			pickLine1.Text = ""
 			pickLine2.Text = ""
 			pickLine1.TextColor3 = P.Bone
 		end
@@ -408,7 +416,7 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 	end
 
 	local function back()
-		if done then
+		if done or evolving then
 			return
 		end
 		stage:playSound(Config.Sounds.UiMove, 0.4)
@@ -423,10 +431,16 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 		end)
 	end
 	backButton.Activated:Connect(back)
+	if evolving then
+		-- Evolution is for good: there is no going back to race select.
+		backButton.Visible = false
+		confirmButton.Position = UDim2.fromScale(0.05, 0.86)
+		confirmButton.Size = UDim2.fromScale(0.9, 0.08)
+	end
 	confirmButton.Activated:Connect(confirm)
 	backStroke.Color = Color3.fromRGB(90, 90, 100)
 
-	local hint = Stage.label(scene, Config.Hints.Customize, UDim2.fromScale(0.5, 0.968), UDim2.fromScale(0.86, 0.016), P.Bone, 10)
+	local hint = Stage.label(scene, if evolving then Config.Hints.Evolve else Config.Hints.Customize, UDim2.fromScale(0.5, 0.968), UDim2.fromScale(0.86, 0.016), P.Bone, 10)
 	hint.AnchorPoint = Vector2.new(0.5, 0.5)
 	hint.TextXAlignment = Enum.TextXAlignment.Center
 

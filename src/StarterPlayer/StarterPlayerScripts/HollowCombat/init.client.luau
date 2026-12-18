@@ -1,5 +1,8 @@
 -- Hollow Pixel: turn-based combat prototype.
 -- "First Encounter" against THE SOVEREIGN, then wild Hollows (NEXT HOLLOW).
+-- A Hollow player fights as its beast form; after enough wild wins it can
+-- take the EVOLUTION TRIAL, and winning it makes it an Arrancar for good
+-- and opens the human customizer (Customize in "evolve" mode).
 -- Starts after the intro (player attribute IntroFinished) and uses the race
 -- and the character (or Hollow beast form) picked there. The rules live in CombatEngine (pure Luau),
 -- numbers in CombatConfig; this script is only the screen and playback.
@@ -19,6 +22,7 @@ local Pixel = require(introFolder:WaitForChild("Pixel"))
 local Stage = require(introFolder:WaitForChild("Stage"))
 local Battle = require(introFolder:WaitForChild("Battle"))
 local Character = require(introFolder:WaitForChild("Character"))
+local Customize = require(introFolder:WaitForChild("Customize"))
 
 local P = Config.Palette
 local C = Config.SpriteColors
@@ -55,9 +59,16 @@ if typeof(custom) == "string" then
 	end
 end
 local aura: Color3 = race.Accent
-local raceRules = CombatConfig.Races[race.Id]
--- A Hollow fights as its beast form until it evolves.
+-- A Hollow fights as its beast form until it evolves; the form's bonus
+-- stays after. Evolution and wild wins are client-side for this session.
 local form = if race.Id == "Hollow" then Character.form(look) else nil
+local evolved = form ~= nil and player:GetAttribute("Evolved") == true
+local wildWins = 0
+local function rulesId(): string
+	return if evolved then "Arrancar" else race.Id
+end
+local raceRules = CombatConfig.Races[rulesId()]
+local Evolution = CombatConfig.Evolution
 
 -- Wild Hollows that have art (the rest wait for theirs).
 local function drawnHollows(): { any }
@@ -104,11 +115,13 @@ end
 
 local function runEncounter(enemy: any): string
 	local isBoss = enemy == CombatConfig.Boss
+	local isTrial = enemy == Evolution.Boss
+	local isWild = not isBoss and not isTrial
 	setCoreGui(false)
 	local stage = Stage.new("HollowCombat", 900)
 	stage.skipButton.Visible = false
 	stage:setCinematic(false)
-	local state = Engine.new(CombatConfig, race.Id, function(a, b)
+	local state = Engine.new(CombatConfig, rulesId(), function(a, b)
 		return math.random(a, b)
 	end, { enemy = enemy, bonus = if form then form.Bonus else nil })
 
@@ -124,23 +137,22 @@ local function runEncounter(enemy: any): string
 	local playerChar: Character.Controller
 	local playerSprite: GuiObject
 
-	-- The customized character. Released, it glows in the race colour. A
-	-- Hollow shows its beast form and becomes its Arrancar self (the
-	-- customized character) while evolved.
+	-- The customized character (a Hollow's beast until it has evolved).
+	-- Released, it glows in the race colour.
 	local function buildPlayerSprite(released: boolean)
 		if playerChar then
 			playerChar:destroy()
 		end
 		local height
-		if form and not released then
+		if form and not evolved then
 			playerChar = Character.beast(form.Image, "right")
 			height = 0.36
 		else
 			playerChar = Character.new(look, race.Id)
 			height = 0.44
-			if released then
-				playerChar:setGlow(aura)
-			end
+		end
+		if released then
+			playerChar:setGlow(aura)
 		end
 		playerSprite = playerChar.root
 		playerSprite.Parent = scene
@@ -153,10 +165,10 @@ local function runEncounter(enemy: any): string
 		boss = Stage.character("Sovereign", { face = "left" })
 		Stage.placeCharacter(boss, scene, Vector2.new(0.5, 1), bossPos, 0.42, 7)
 	else
-		local beast = Character.beast(enemy.Image, "left")
+		local beast = Character.beast(enemy.Image, "left", enemy.Tint)
 		boss = beast.root
 		boss.Parent = scene
-		Stage.place(boss, Vector2.new(0.5, 1), bossPos + UDim2.fromScale(0, 0.02), UDim2.fromScale(1, 0.4), 7)
+		Stage.place(boss, Vector2.new(0.5, 1), bossPos + UDim2.fromScale(0, 0.02), UDim2.fromScale(1, 0.4 * (enemy.Scale or 1)), 7)
 	end
 
 	-- Guard shimmer around the boss while his guard holds.
@@ -182,7 +194,7 @@ local function runEncounter(enemy: any): string
 	Stage.label(intentPanel, "NEXT", UDim2.fromScale(0.04, 0.12), UDim2.fromScale(0.3, 0.26), P.Bone, 13)
 	local intentText = Stage.label(intentPanel, "", UDim2.fromScale(0.04, 0.52), UDim2.fromScale(0.92, 0.3), P.White, 13)
 
-	local log = Stage.label(scene, if isBoss then CombatConfig.EncounterTitle else "WILD HOLLOW", UDim2.fromScale(0.5, 0.17), UDim2.fromScale(0.7, 0.035), P.White, 14)
+	local log = Stage.label(scene, if isBoss then CombatConfig.EncounterTitle elseif isTrial then "EVOLUTION TRIAL" else "WILD HOLLOW", UDim2.fromScale(0.5, 0.17), UDim2.fromScale(0.7, 0.035), P.White, 14)
 	log.AnchorPoint = Vector2.new(0.5, 0)
 	log.TextXAlignment = Enum.TextXAlignment.Center
 	local logStroke = Instance.new("UIStroke")
@@ -191,7 +203,8 @@ local function runEncounter(enemy: any): string
 
 	-- Bottom command panel.
 	local command = Stage.panel(scene, UDim2.fromScale(0.03, 0.72), UDim2.fromScale(0.94, 0.24), 12)
-	Stage.label(command, if form then race.Name .. " - " .. form.Name else race.Name, UDim2.fromScale(0.02, 0.06), UDim2.fromScale(0.34, 0.12), race.Accent, 13)
+	local fighterName = if form and evolved then (race.Evolution or "ARRANCAR") .. " - " .. form.Name elseif form then race.Name .. " - " .. form.Name else race.Name
+	Stage.label(command, fighterName, UDim2.fromScale(0.02, 0.06), UDim2.fromScale(0.34, 0.12), race.Accent, 13)
 	Stage.label(command, "HP", UDim2.fromScale(0.02, 0.26), UDim2.fromScale(0.05, 0.1), P.Bone, 13)
 	local hpBar = bar(command, UDim2.fromScale(0.08, 0.27), UDim2.fromScale(0.26, 0.08), P.Blood, 13)
 	Stage.label(command, "SP", UDim2.fromScale(0.02, 0.42), UDim2.fromScale(0.05, 0.1), P.Bone, 13)
@@ -221,7 +234,7 @@ local function runEncounter(enemy: any): string
 		setBar(hpBar, p.hp, p.maxHp)
 		setBar(spBar, p.sp, p.maxSp)
 		setBar(gaugeBar, if state:isReleased() then p.releasedTurns else p.gauge, if state:isReleased() then CombatConfig.Player.ReleasedTurns else CombatConfig.Player.GaugeMax)
-		gaugeLabel.Text = if state:isReleased() then (raceRules.ReleasedName or raceRules.ReleaseName) .. " " .. p.releasedTurns .. " TURNS" else raceRules.ReleaseName .. " GAUGE"
+		gaugeLabel.Text = if state:isReleased() then raceRules.ReleaseName .. " " .. p.releasedTurns .. " TURNS" else raceRules.ReleaseName .. " GAUGE"
 		numbers.Text = string.format("HP %d/%d  SP %d/%d", p.hp, p.maxHp, p.sp, p.maxSp)
 		setBar(bossHp, state.boss.hp, state.boss.maxHp)
 		guardTag.Visible = state.boss.guarded
@@ -297,13 +310,9 @@ local function runEncounter(enemy: any): string
 
 	local currentAction: string? = nil
 
-	-- The effect for the action being played (an evolved Hollow uses a blade).
+	-- The effect for the action being played.
 	local function playerFx(): any
 		local action = currentAction or "Strike"
-		local released = raceRules.ReleasedFx
-		if released and state:isReleased() and released[action] then
-			return released[action]
-		end
 		local fx = raceRules.Fx
 		return fx and (fx[action] or fx.Strike)
 	end
@@ -363,12 +372,9 @@ local function runEncounter(enemy: any): string
 				buildPlayerSprite(true)
 				stage:shockwave(scene, playerHit, P.Crimson, 0.05, 0.9, 0.5)
 				stage:particles(scene, 1.5, P.Crimson, 40, 6, Rect.new(0.2, 0.4, 0.32, 0.66))
-				if form then
-					log.Text = "EVOLVES INTO AN " .. (race.Evolution or "ARRANCAR")
-				end
 			elseif e.kind == "releaseEnd" then
 				buildPlayerSprite(false)
-				log.Text = (raceRules.ReleasedName or raceRules.ReleaseName) .. " FADES"
+				log.Text = raceRules.ReleaseName .. " FADES"
 			elseif e.kind == "guardBroken" then
 				stage:playSound(Config.Sounds.Impact, 1)
 				stage:flash(P.White, 0.02, 0.1, 0.5)
@@ -476,8 +482,32 @@ local function runEncounter(enemy: any): string
 
 	local choice: string? = nil
 	local buttons: { { b: TextButton, s: UIStroke, id: string } } = {}
-	local nextLabel = if #drawnHollows() > 0 then { "NEXT HOLLOW", "next" } else { "CONTINUE", "close" }
-	local labels = if result == "win" then { nextLabel, { "CLOSE", "close" } } else { { "RETRY", "retry" }, { "CLOSE", "close" } }
+	local labels: { { string } }
+	if result ~= "win" then
+		labels = { { "RETRY", "retry" }, { "CLOSE", "close" } }
+	elseif isTrial then
+		headline.Text = "YOU EVOLVE INTO AN " .. (race.Evolution or "ARRANCAR")
+		labels = { { "CONTINUE", "evolve" } }
+	else
+		labels = {}
+		if form and not evolved and isWild then
+			wildWins += 1
+		end
+		if form and not evolved then
+			-- Progress toward the evolution trial.
+			local ready = wildWins >= Evolution.WinsNeeded
+			local progress = Stage.label(scene, if ready then "THE ALPHA CAN SMELL YOU NOW" else string.format("HOLLOWS DEVOURED %d/%d", wildWins, Evolution.WinsNeeded), UDim2.fromScale(0.5, 0.47), UDim2.fromScale(0.6, 0.03), P.Crimson, 21)
+			progress.AnchorPoint = Vector2.new(0.5, 0.5)
+			progress.TextXAlignment = Enum.TextXAlignment.Center
+			if ready then
+				table.insert(labels, { "EVOLUTION TRIAL", "trial" })
+			end
+		end
+		if #drawnHollows() > 0 then
+			table.insert(labels, { "NEXT HOLLOW", "next" })
+		end
+		table.insert(labels, { "CLOSE", "close" })
+	end
 	for i, item in labels do
 		local x = 0.5 + (i - (#labels + 1) / 2) * 0.22
 		local b, s = Stage.button(scene, item[1], UDim2.fromScale(x, 0.56), UDim2.fromScale(0.18, 0.07), 21)
@@ -496,8 +526,9 @@ local function runEncounter(enemy: any): string
 	end
 	drawEnd()
 	stage:onAction(function(action)
-		if (action == "left" or action == "right") and #buttons > 1 then
-			endFocus = if endFocus == 1 then #buttons else 1
+		if action == "left" or action == "right" then
+			local delta = if action == "left" then -1 else 1
+			endFocus = ((endFocus - 1 + delta) % #buttons) + 1
 			drawEnd()
 		elseif action == "confirm" then
 			choice = buttons[endFocus].id
@@ -511,7 +542,42 @@ local function runEncounter(enemy: any): string
 	return choice :: string
 end
 
--- Retry and next-Hollow loops; any error closes the screen so the player
+-- A Hollow that beat its trial becomes an Arrancar for good: create its
+-- human look (hair, colour, Hollow clothing), then fight on with that look
+-- and the Arrancar kit.
+local function evolve()
+	local hollowIndex = 1
+	for i, r in Config.Races do
+		if r.Id == race.Id then
+			hollowIndex = i
+		end
+	end
+	setCoreGui(false)
+	local stage = Stage.new("HollowEvolve", 950)
+	stage.skipButton.Visible = false
+	local ok, result = pcall(Customize.run, stage, hollowIndex, look, "evolve")
+	stage:destroy()
+	setCoreGui(true)
+	if ok and result and result.look then
+		local formIndex = look.form
+		look = Character.sanitize(result.look, race.Id)
+		look.form = formIndex
+	elseif not ok then
+		warn("[HollowCombat] evolution customizer failed:", result)
+	end
+	evolved = true
+	raceRules = CombatConfig.Races[rulesId()]
+	-- Client-side only, like the rest of the selection. Nothing is saved.
+	player:SetAttribute("Evolved", true)
+	player:SetAttribute("Customization", HttpService:JSONEncode({
+		race = race.Id,
+		evolved = true,
+		look = look,
+		appearance = Character.describe(look, race.Id),
+	}))
+end
+
+-- Retry, next-Hollow and evolution loops; any error closes the screen so the player
 -- is never stuck.
 task.spawn(function()
 	local enemy = CombatConfig.Boss
@@ -526,7 +592,19 @@ task.spawn(function()
 			setCoreGui(true)
 			return
 		end
-		if choice == "next" then
+		if choice == "trial" then
+			enemy = Evolution.Boss
+		elseif choice == "evolve" then
+			local evolvedOk = pcall(evolve)
+			if not evolvedOk then
+				return
+			end
+			enemy = CombatConfig.Boss
+			local pool = drawnHollows()
+			if #pool > 0 then
+				enemy = pool[math.random(1, #pool)]
+			end
+		elseif choice == "next" then
 			local pool = drawnHollows()
 			local pick = pool[math.random(1, #pool)]
 			if pick == enemy and #pool > 1 then

@@ -99,8 +99,10 @@ transparent layers that all share one 532 x 1024 canvas, so they stack exactly:
 | Hair | 9 original styles: SPIKED, WILD, CROP, CURTAIN, LONG, PONYTAIL, SLICKED, UNDERCUT, WOLF CUT |
 | Hair colour | 10 colours. The hair art is light silver and `ImageColor3` tints it. |
 
-**Hollow beast forms** (`Config.HollowForms`). A Hollow also picks one of four beasts. It fights
-as that beast, and its hair and clothing are what it looks like after it evolves into an Arrancar.
+**Hollow beast forms** (`Config.HollowForms`). A Hollow starts with **only a beast form**: its
+customizer has just the FORM tab. It has no human look until it evolves. It evolves by beating the
+EVOLUTION TRIAL in combat (see `docs/combat.md`). Evolution is for good, and only then does
+the human customizer open (HAIR, COLOR and the Hollow clothing set). The form's bonus stays.
 
 | Form | Bonus |
 | ---- | ----- |
@@ -113,11 +115,12 @@ as that beast, and its hair and clothing are what it looks like after it evolves
 on attacks (`LungeTime`, `LungeDistance`). The art has no separate animation frames.
 
 **Customization screen.**
-- Right: the character on a lit pedestal, always visible. It breathes, attacks on its own every
-  `PreviewSlashEvery` seconds, and attacks when clicked or tapped. For a Hollow, the FORM tab shows
-  the beast and the other tabs show its Arrancar look.
-- Left: tabs **HAIR, COLOR, CLOTHING** (and **FORM** first for a Hollow), each a grid of picture
+- Right: the character (a Hollow's beast) on a lit pedestal, always visible. It breathes, attacks on
+  its own every `PreviewSlashEvery` seconds, and attacks when clicked or tapped.
+- Left: tabs **HAIR, COLOR, CLOTHING** (a Hollow gets only **FORM**), each a grid of picture
   icons cut from the real layers. Under the grid: the pick's name, and for a form its bonus.
+- After a Hollow's evolution, combat opens the same screen in "evolve" mode: YOUR ARRANCAR FORM,
+  no FORM tab and no way back to race select.
 - **< RACE** and **CONFIRM** at the bottom.
 - **Controls:** Up/Down (W/S, D-pad) change tab, Left/Right (A/D) step through the grid, or click
   tabs and icons. Enter or A confirms. Backspace or B goes back to race select.

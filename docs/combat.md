@@ -27,8 +27,8 @@ boss telegraphs its next move.
 | Race skill (15 SP) | Shinigami: SPIRIT SLASH, 18–24. Hollow: RAVAGE, 14–18 and heals 10. Quincy: LIGHT ARROW, 18–24, and 35% of it gets through the guard. |
 | SPEED STEP (10 SP) | If the boss attacks this turn, you vanish (the rain around you freezes out), take nothing, and counter for 8–12. Wasted if he doesn't attack. |
 | GUARD | Halves damage taken, +12 SP, and some gauge. |
-| RELEASE | Needs a full gauge. Shinigami call it RELEASE, Quincy ASCEND, and a Hollow EVOLVEs: the beast becomes its Arrancar self (the customized character) and fights with a blade. Released characters glow in the race colour. For 3 turns your attacks do ×1.5 and FINISHER replaces it in the menu. |
-| FINISHER | Only while released. CRESCENT WAVE, CRIMSON ROAR or STAR VOLLEY, for 40–54 damage. **It breaks the Sovereign's guard for good** and ends the release. |
+| RELEASE | Needs a full gauge. Shinigami call it RELEASE, Quincy ASCEND, a Hollow beast FRENZY, and an Arrancar AWAKEN. Released characters glow in the race colour. For 3 turns your attacks do ×1.5 and FINISHER replaces it in the menu. |
+| FINISHER | Only while released. CRESCENT WAVE, STAR VOLLEY, CRIMSON ROAR (beast) or HOLLOW FLARE (Arrancar), for 40–54 damage. **It breaks the Sovereign's guard for good** and ends the release. |
 
 The gauge fills when you hit (even blocked hits), when you're hurt, and when you guard.
 
@@ -41,6 +41,14 @@ At 0 HP he retreats (a win). If you reach 0 HP you lose, and you can RETRY or CL
 **Hollow beast form bonuses** (`Config.HollowForms`, applied by the engine): extra max HP or SP,
 extra SP a turn, extra damage, crit chance (crits do ×1.5, shown in gold with "!"), a chance to slip
 an enemy attack, and healing from damage dealt.
+
+**Evolution** (`CombatConfig.Evolution`). A Hollow beast that beats `WinsNeeded` (5) wild Hollows
+sees EVOLUTION TRIAL on the end card. That fight is THE HOLLOW ALPHA (260 HP, no guard; its art for
+now is the gorilla beast, tinted and drawn larger). Winning it evolves the Hollow into an Arrancar
+for good. The human customizer opens, and from then on it fights as that character with the
+Arrancar kit (VOID LANCE, AWAKEN, HOLLOW FLARE), keeping its form's bonus. Simulated: playing the
+mechanics wins it 75–100% depending on the form; mashing STRIKE never does. Progress and evolution
+are client-side and reset on rejoin.
 
 **Wild Hollows** (`CombatConfig.Hollows`): 20 entries, the four beast forms plus 16 others, each with
 its own name, HP (120–230), a light attack, a charge and a telegraphed heavy attack. They have no
@@ -65,6 +73,6 @@ and Speed Step matter.
 - Every fight is client-side. There's no server authority, rewards or saving.
   A real version should run `CombatEngine` on the server: it's pure Luau and can move to
   ServerScriptService unchanged, with the client sending only the chosen action id.
-- A Hollow's evolution lasts for the release turns, then it returns to its beast form.
+- Evolution and the wild-win count are client-side and reset when the player leaves.
 - One enemy at a time; there are no multi-enemy fights or party members yet.
 - Sounds use the intro's `Config.Sounds` slots, which are empty for now.

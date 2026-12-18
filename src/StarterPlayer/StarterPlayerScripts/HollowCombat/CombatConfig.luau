@@ -31,10 +31,10 @@ CombatConfig.Actions = {
 	Release = { Name = "RELEASE", Sp = 0 }, -- needs a full gauge
 }
 
--- Each race has its own skill and its own flavour of Release. Shinigami
--- and Quincy glow in their race colour when released. A Hollow fights as
--- its beast form (Config.HollowForms, with that form's stat bonus) and
--- EVOLVE turns it into its Arrancar shape for the release turns.
+-- Each race has its own skill and its own flavour of Release. Released
+-- characters glow in their race colour. A Hollow fights as its beast form
+-- (Config.HollowForms, with that form's stat bonus); once it beats its
+-- evolution boss it fights as an Arrancar (the Arrancar kit below) for good.
 CombatConfig.Races = {
 	Shinigami = {
 		Skill = { Name = "SPIRIT SLASH", Damage = { 18, 24 }, Sp = 15 },
@@ -49,19 +49,24 @@ CombatConfig.Races = {
 	},
 	Hollow = {
 		Skill = { Name = "RAVAGE", Damage = { 14, 18 }, Sp = 15, Heal = 10 },
-		ReleaseName = "EVOLVE",
-		ReleasedName = "ARRANCAR", -- shown while evolved
+		ReleaseName = "FRENZY",
 		Fx = {
 			Strike = { kind = "slash", image = "FxClaw" },
 			Skill = { kind = "slash", image = "FxClaw", size = 0.45 },
 			Finisher = { kind = "shot", image = "FxCrescent", size = 0.55, count = 2 },
 		},
-		-- While evolved the Arrancar fights with a blade.
-		ReleasedFx = {
-			Strike = { kind = "slash", image = "FxSlash" },
-			Skill = { kind = "slash", image = "FxSlash", size = 0.45 },
-		},
 		Finisher = { Name = "CRIMSON ROAR", Damage = { 40, 48 }, Heal = 15 },
+	},
+	-- An evolved Hollow.
+	Arrancar = {
+		Skill = { Name = "VOID LANCE", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35, Heal = 5 },
+		ReleaseName = "AWAKEN",
+		Fx = {
+			Strike = { kind = "slash", image = "FxSlash" },
+			Skill = { kind = "shot", image = "FxCrescent", size = 0.26 },
+			Finisher = { kind = "shot", image = "FxCrescent", size = 0.5, count = 3 },
+		},
+		Finisher = { Name = "HOLLOW FLARE", Damage = { 46, 54 } },
 	},
 	Quincy = {
 		Skill = { Name = "LIGHT ARROW", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35 },
@@ -99,6 +104,33 @@ CombatConfig.Boss = {
 	PatternGuarded = { "Observe", "Edge", "Edge", "Gather", "Judgement" },
 	PatternBroken = { "Edge", "Sweep", "Gather", "Judgement", "Sweep" },
 	DefeatText = "THE SOVEREIGN RETREATS",
+}
+
+-- A Hollow's evolution. After WinsNeeded wild Hollows are beaten (as a
+-- beast, this session), the end card offers the EVOLUTION TRIAL against
+-- Boss. Winning it evolves the Hollow into an Arrancar for good and opens
+-- the human customizer. Progress is client-side and resets on rejoin.
+CombatConfig.Evolution = {
+	WinsNeeded = 5,
+	Boss = {
+		Id = "Alpha",
+		Name = "THE HOLLOW ALPHA",
+		-- Placeholder art until it has its own: an existing beast, tinted
+		-- and drawn larger.
+		Image = "HollowGorilla",
+		Tint = Color3.fromRGB(255, 130, 140),
+		Scale = 1.25,
+		MaxHp = 260,
+		Fx = { kind = "slash", image = "FxClaw", size = 0.38 },
+		Moves = {
+			Maul = { Intent = "BARES ITS MASKED JAWS", Name = "MAUL", Damage = { 12, 16 } },
+			Devour = { Intent = "OPENS ITS VOID", Name = "DEVOUR", Charge = true },
+			Rampage = { Intent = "TEARS UP THE GROUND", Name = "RAMPAGE", Damage = { 18, 22 } },
+			Howl = { Intent = "HOWLS FOR THE HUNGER", Name = "HUNGER HOWL", Damage = { 26, 30 } },
+		},
+		Pattern = { "Maul", "Rampage", "Maul", "Devour", "Howl" },
+		DefeatText = "THE ALPHA IS DEVOURED",
+	},
 }
 
 -- Wild Hollows fought after the first encounter ("NEXT HOLLOW"). Image is
