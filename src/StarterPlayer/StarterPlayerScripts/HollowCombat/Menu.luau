@@ -199,8 +199,22 @@ local function rollCard(stage: any, parent: Instance, y: number, h: number, titl
 	local name = Stage.label(card, "", UDim2.fromScale(0.03, 0.28), UDim2.fromScale(0.6, 0.22), P.White, 13)
 	outline(name)
 	local rarity = Stage.label(card, "", UDim2.fromScale(0.03, 0.56), UDim2.fromScale(0.5, 0.13), P.Bone, 13)
-	local effect = Stage.label(card, "", UDim2.fromScale(0.03, 0.76), UDim2.fromScale(0.62, 0.13), GOOD, 13)
-	local button, stroke = Stage.button(card, "", UDim2.fromScale(0.68, 0.3), UDim2.fromScale(0.29, 0.4), 13)
+	local effect = Stage.label(card, "", UDim2.fromScale(0.03, 0.76), UDim2.fromScale(0.45, 0.13), GOOD, 13)
+	local button, stroke = Stage.button(card, "", UDim2.fromScale(0.68, 0.22), UDim2.fromScale(0.29, 0.4), 13)
+	-- This roll's own odds, under its button.
+	local total, by = 0, {}
+	for _, entry in list do
+		total += entry.Weight
+		by[entry.Rarity] = (by[entry.Rarity] or 0) + entry.Weight
+	end
+	local parts = {}
+	for _, key in { "Common", "Rare", "Epic", "Legendary" } do
+		if by[key] then
+			table.insert(parts, string.format("%s %d%%", string.upper(key), math.floor(by[key] / total * 100 + 0.5)))
+		end
+	end
+	local odds = Stage.label(card, table.concat(parts, "  "), UDim2.fromScale(0.5, 0.72), UDim2.fromScale(0.47, 0.1), P.Bone, 13)
+	odds.TextXAlignment = Enum.TextXAlignment.Right
 	local rolling = false
 
 	local function show(entry: any?)
@@ -258,9 +272,6 @@ local function characterScreen(stage: any, ctx: any)
 	local heading = centered(Stage.label(panel, "CHARACTER", UDim2.fromScale(0.5, 0.05), UDim2.fromScale(0.8, 0.045), P.White, 12))
 	outline(heading)
 	centered(Stage.label(panel, "REROLLS ARE FOR THIS SESSION ONLY. MORE IN THE SHOP.", UDim2.fromScale(0.5, 0.1), UDim2.fromScale(0.9, 0.022), P.Bone, 12))
-	-- Roll odds, shown up front.
-	local odds = Lineage.odds("clan")
-	centered(Stage.label(panel, string.format("ODDS: COMMON %d%%  RARE %d%%  EPIC %d%%  LEGENDARY %d%%", odds.Common or 0, odds.Rare or 0, odds.Epic or 0, odds.Legendary or 0), UDim2.fromScale(0.5, 0.855), UDim2.fromScale(0.9, 0.02), P.Bone, 12))
 
 	local done = false
 	local items: { Item } = {}
