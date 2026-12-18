@@ -2629,7 +2629,7 @@ function RaceSelect.backdrop(parent: GuiObject, kind: string, z: number): Frame
 	else -- "Palace"
 		Stage.gradient(bg, Color3.fromRGB(20, 20, 30), Color3.fromRGB(80, 78, 74))
 		local dome = Pixel.sprite(Pixel.circle(20, "V", "v"), C, bg)
-		Stage.place(dome, Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.55), UDim2.fromScale(0.9, 0.4), z)
+		Stage.place(dome, Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.92), UDim2.fromScale(0.9, 0.3), z)
 		for i = 0, 4 do
 			local pillar = Instance.new("Frame")
 			pillar.BorderSizePixel = 0
@@ -2841,7 +2841,7 @@ function RaceSelect.run(stage: any, startIndex: number?): number
 		local x = gap + (i - 1) * (width + gap)
 		local basePos = UDim2.fromScale(x, 0.2)
 		local root, stroke = Stage.panel(scene, basePos, UDim2.fromScale(width, 0.62), 4)
-		root.BackgroundTransparency = 0.35
+		root.BackgroundTransparency = 0.12 -- solid enough that the environment never shows through
 		root.BackgroundColor3 = Color3.fromRGB(8, 8, 14)
 		root.ClipsDescendants = true
 		stroke.Color = Color3.fromRGB(80, 80, 92)
