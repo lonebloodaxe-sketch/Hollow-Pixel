@@ -1,59 +1,96 @@
 --!strict
 -- Hollow Pixel: intro data.
--- Everything you would want to tweak (text, timing, colours, sprites, sounds)
--- lives here so the sequence script stays about choreography only.
+-- Everything you would want to tweak (text, timing, colours, sprites, races,
+-- customization options, sounds) lives here so the scripts stay about
+-- choreography and UI only.
 
 local Config = {}
 
 Config.Title = "HOLLOW PIXEL"
 Config.Subtitle = "TURN-BASED COMBAT"
-Config.PressPrompt = "PRESS ANY KEY"
 
--- Set to true while developing to see the intro on every play test.
--- When false it still plays once per server join (it is a client intro).
+-- Original cast of the opening fight.
+Config.HeroName = "KAZE"
+Config.RivalName = "THE SOVEREIGN"
+Config.ReleaseWord = "RELEASE"
+
+-- When false the intro is skipped entirely and IntroFinished fires at once.
 Config.Enabled = true
 
 -- Roblox ships Press Start 2P, a proper 8-bit pixel font.
 Config.Font = Font.new("rbxasset://fonts/families/PressStart2P.json")
 
 -- Sound asset ids (rbxassetid://...). Leave as "" to stay silent.
--- Upload or pick sounds in the Creator Store and paste the ids here.
 Config.Sounds = {
-	Music = "", -- looping intro track
-	EyeOpen = "", -- low rumble when the eyes open
-	Whoosh = "", -- scene cuts
-	Slash = "", -- the big crescent slash
-	Title = "", -- title hit
+	Music = "", -- looping track under the whole flow
+	Rain = "", -- looping rain bed during the battle
+	Thunder = "", -- lightning flashes
+	FlashStep = "", -- the vanish
+	Clang = "", -- blade on blade
+	Release = "", -- power release hit
+	Impact = "", -- final clash
+	UiMove = "", -- focus moves in menus
+	UiSelect = "", -- confirm in menus
 }
 
--- Seconds. The whole intro runs about 26 seconds.
+-- Optional server hook. If a RemoteEvent with this name exists in
+-- ReplicatedStorage when the player confirms, the selection is sent to it.
+-- Nothing in this project creates it yet; see docs/intro.md.
+Config.SubmitRemoteName = "SubmitCharacter"
+
+-- Seconds.
 Config.Timing = {
-	EyesClosed = 1.2,
-	EyesHalf = 0.5,
-	EyesOpen = 2.4,
-	Caption = 2.6, -- each montage shot
-	Clash = 3.2,
-	TitleFadeIn = 1.4,
+	TitleStamp = 1.2, -- letters stamping in
+	TitleHold = 2.2, -- title held before the cut (any key shortens it)
+	CutToBlack = 0.7,
+	Reveal = 3.0, -- hero hanging above the ruins in the rain
+	RivalArrives = 1.6,
+	BlockedStrike = 1.5,
+	Release = 2.2,
+	FlashStep = 1.3,
+	FinalClash = 2.2,
+	WhiteOut = 0.9,
+	MenuTween = 0.25, -- focus / panel tweens in race select and customize
+	ScreenFade = 0.5, -- fades between race select and customize
+}
+
+-- Rain: drops per second and fall time (seconds to cross the screen).
+Config.Rain = {
+	Rate = 140,
+	FallTime = 0.42,
+	Angle = 12, -- degrees, wind from the left
+	FreezeRadius = 0.22, -- share of screen width cleared by a flash step
 }
 
 Config.Palette = {
 	Black = Color3.fromRGB(8, 8, 12),
 	Night = Color3.fromRGB(14, 16, 32),
+	StormTop = Color3.fromRGB(18, 22, 34),
+	StormLow = Color3.fromRGB(46, 52, 66),
 	Ink = Color3.fromRGB(18, 12, 20),
 	White = Color3.fromRGB(240, 236, 228),
 	Bone = Color3.fromRGB(214, 206, 190),
 	Gold = Color3.fromRGB(255, 196, 40),
 	Ember = Color3.fromRGB(255, 120, 30),
 	Blood = Color3.fromRGB(196, 24, 40),
+	Crimson = Color3.fromRGB(255, 48, 64),
 	DeepRed = Color3.fromRGB(70, 6, 16),
 	Spirit = Color3.fromRGB(80, 170, 255),
 	SpiritDeep = Color3.fromRGB(24, 50, 120),
+	Rain = Color3.fromRGB(150, 170, 200),
 	Steel = Color3.fromRGB(200, 210, 222),
 	Skin = Color3.fromRGB(240, 196, 160),
 	Hair = Color3.fromRGB(150, 30, 40),
 	Robe = Color3.fromRGB(20, 20, 26),
 	Sash = Color3.fromRGB(230, 230, 236),
 	Hilt = Color3.fromRGB(120, 80, 40),
+	Ivory = Color3.fromRGB(236, 230, 214),
+	IvoryShade = Color3.fromRGB(170, 162, 146),
+	RivalBlade = Color3.fromRGB(150, 230, 255),
+	Wall = Color3.fromRGB(196, 196, 200),
+	WallShade = Color3.fromRGB(120, 122, 132),
+	Roof = Color3.fromRGB(40, 44, 58),
+	Sand = Color3.fromRGB(70, 66, 60),
 }
 
 local P = Config.Palette
@@ -66,6 +103,7 @@ Config.SpriteColors = {
 	O = P.Ember,
 	d = Color3.fromRGB(0, 0, 0),
 	R = P.Blood,
+	C = P.Crimson,
 	h = P.Hair,
 	s = P.Skin,
 	B = P.Robe,
@@ -73,42 +111,19 @@ Config.SpriteColors = {
 	L = P.Steel,
 	g = P.Hilt,
 	b = P.Bone,
+	V = P.Ivory,
+	v = P.IvoryShade,
+	S = P.RivalBlade,
+	-- Ruins
+	G = P.Wall,
+	D = P.Roof,
+	x = P.WallShade,
+	n = P.Sand,
 }
 
--- Hollow eyes: black sclera, gold iris, set in a white mask outline.
 Config.Sprites = {}
 
-Config.Sprites.EyeClosed = {
-	"...............",
-	"...............",
-	"...............",
-	"WWWWWWWWWWWWWWW",
-	"...............",
-	"...............",
-	"...............",
-}
-
-Config.Sprites.EyeHalf = {
-	"...............",
-	"...............",
-	"..WWWWWWWWWWW..",
-	"WWkkkYYdYYkkkWW",
-	"..WWWWWWWWWWW..",
-	"...............",
-	"...............",
-}
-
-Config.Sprites.EyeOpen = {
-	"....WWWWWWW....",
-	"..WWkkkkkkkWW..",
-	".WkkkYYYYYkkkW.",
-	"WkkkYYOdOYYkkkW",
-	".WkkkYYYYYkkkW.",
-	"..WWkkkkkkkWW..",
-	"....WWWWWWW....",
-}
-
--- The player's soul reaper: black robe, white sash, blade held low.
+-- KAZE, the player's swordsman: black robe, white sash, blade held low.
 Config.Sprites.Reaper = {
 	"....hhhh......",
 	"...hhhhhh.....",
@@ -132,7 +147,87 @@ Config.Sprites.Reaper = {
 	".www....www...",
 }
 
--- A masked hollow.
+-- KAZE mid-strike, blade thrust forward.
+Config.Sprites.ReaperStrike = {
+	"....hhhh..........",
+	"...hhhhhh.........",
+	"..hhssssh.........",
+	"...skssks.........",
+	"....ssss..........",
+	"...BBwwBB.........",
+	"..BBBwwBBBssgLLLLL",
+	".BBBBBwBBBB.......",
+	".BB.BBBB..........",
+	".Bs.BBBB..........",
+	"....BBBB..........",
+	"...BBBBBB.........",
+	"...BBBBBB.........",
+	"..BBBBBBBB........",
+	"..BBBBBBBB........",
+	".BBB....BBB.......",
+	".BB......BB.......",
+	"BB........BB......",
+	"ww........ww......",
+	"ww.........ww.....",
+}
+
+-- KAZE released: white hair, tattered white half-cape with crimson lining,
+-- blade burning crimson. Kept distinct from any existing anime design.
+Config.Sprites.ReaperReleased = {
+	"...WWWWW.......",
+	"..WWWWWWW......",
+	".WWWssssW......",
+	"..WsCssCs......",
+	"...ssssss......",
+	"..VVBwwBB......",
+	".VCVBwwBBB.....",
+	"VCVBBBwBBBB....",
+	"VCV.BBBB.BBs...",
+	"VCV.BBBB..sgC..",
+	"VCV.BBBB...C...",
+	"VCVBBBBBB..C...",
+	"VC.BBBBBB...C..",
+	"V..BBBBBBB..C..",
+	"V..BBBBBBB...C.",
+	"...BBB.BBB...C.",
+	"...BBB.BBB....C",
+	"...BB...BB.....",
+	"...ww...ww.....",
+	"..www...www....",
+}
+
+-- THE SOVEREIGN: tall, ivory cloak, gold crown and trim, crowned mask with
+-- red eyes, glowing pale-blue blade held at his side.
+Config.Sprites.Sovereign = {
+	".......Y.Y.Y......",
+	".......YYYYY......",
+	"......YYYYYYY.....",
+	"......VVVVVVV.....",
+	"......VRVVVRV.....",
+	"......VVVkVVV.....",
+	".......VVVVV......",
+	".....YYYYYYYYY....",
+	"....VVVVVVVVVVV..S",
+	"...vVVVVVYVVVVVV.S",
+	"...vVVVVVYVVVVVVkS",
+	"..vvVVVVVYVVVVVV.S",
+	"..vvVVVVVYVVVVVV.S",
+	"..vvVVVVVYVVVVVV.S",
+	"..vvVVVVVYVVVVVV.S",
+	".vvvVVVVVYVVVVVVVS",
+	".vvvVVVVVYVVVVVVVS",
+	".vvvVVVVVYVVVVVVVS",
+	".vvvVVVVVYVVVVVVV.",
+	"vvvvVVVVVYVVVVVVVV",
+	"vvvvVVVVVYVVVVVVVV",
+	"vvvvVVVVVYVVVVVVVV",
+	"vvvvVVVVVYVVVVVVVV",
+	"vYvvVVVVVYVVVVVVYV",
+	"YYYYYYYYYYYYYYYYYY",
+	"...kk......kk.....",
+}
+
+-- A masked hollow (race card + preview).
 Config.Sprites.Hollow = {
 	"....WWWWWWWW....",
 	"...WWWWWWWWWW...",
@@ -150,28 +245,112 @@ Config.Sprites.Hollow = {
 	"......kk..kk....",
 }
 
--- Montage shots, in order. Each "Scene" name maps to a builder in the
--- sequence script. Captions sit at the bottom like the reference trailer.
-Config.Montage = {
-	{ Scene = "Rooftop", Caption = "AWAKEN YOUR SOUL" },
-	{ Scene = "Chapters", Caption = "PROGRESS THROUGH THE STORY" },
-	{ Scene = "Training", Caption = "TRAIN YOUR SPIRIT" },
-	{ Scene = "Hunt", Caption = "HUNT THE HOLLOWS" },
-	{ Scene = "Split", Caption = "WIN BATTLES" },
+-- An arrancar: mask fragment on the left of the face, white uniform,
+-- hollow hole in the chest, black sash.
+Config.Sprites.Arrancar = {
+	"....hhhh......",
+	"...hhhhhh.....",
+	"..hWWWsssh....",
+	"...WRWsks.....",
+	"...WWWsss.....",
+	"....WWss......",
+	"...wwwwww.....",
+	"..wwwwwwww....",
+	".wwwwddwwww...",
+	".ww.wddww.ww..",
+	".ww.wwwww.ww..",
+	".ss.BBBBB.ss..",
+	"....wwwww.....",
+	"...wwwwwww....",
+	"...wwwwwww....",
+	"...www.www....",
+	"...www.www....",
+	"...ww...ww....",
+	"...BB...BB....",
+	"..BBB...BBB...",
 }
 
-Config.Chapters = {
-	{ Number = "01", Name = "THE FIRST HOLLOW", Missions = "04 MISSIONS" },
-	{ Number = "02", Name = "SPIRIT ACADEMY", Missions = "06 MISSIONS" },
-	{ Number = "03", Name = "THE BROKEN SEAL", Missions = "05 MISSIONS" },
-	{ Number = "04", Name = "BEYOND THE GATE", Missions = "08 MISSIONS" },
+-- Races offered after the intro. Exactly these three.
+-- Sprite: key in Config.Sprites. Colors: sprite colour overrides for this
+-- race's default look. Accent: the colour its card lights up with.
+-- Options: what customization can change, each a sprite colour key with a
+-- list of choices. "aura" is special: it tints particles and the backdrop.
+Config.Races = {
+	{
+		Id = "Shinigami",
+		Name = "SHINIGAMI",
+		Tagline = "BLADE-BEARER OF THE SOUL CITY",
+		Sprite = "Reaper",
+		Accent = P.Spirit,
+		Backdrop = "City",
+		Colors = {},
+		Options = {
+			{ Name = "HAIR", Key = "h", Choices = {
+				P.Hair, Color3.fromRGB(30, 30, 36), Color3.fromRGB(240, 150, 40), Color3.fromRGB(230, 230, 240), Color3.fromRGB(70, 90, 170),
+			} },
+			{ Name = "EYES", Key = "k", Choices = {
+				Color3.fromRGB(16, 10, 12), Color3.fromRGB(120, 70, 30), P.Spirit, P.Gold,
+			} },
+			{ Name = "SASH", Key = "w", Choices = {
+				P.Sash, P.Blood, P.Gold, Color3.fromRGB(110, 70, 180),
+			} },
+			{ Name = "AURA", Key = "aura", Choices = {
+				P.Spirit, P.Crimson, P.Gold, Color3.fromRGB(150, 90, 255),
+			} },
+		},
+	},
+	{
+		Id = "Hollow",
+		Name = "HOLLOW",
+		Tagline = "HUNGER BEHIND A WHITE MASK",
+		Sprite = "Hollow",
+		Accent = P.Crimson,
+		Backdrop = "Desert",
+		Colors = {},
+		Options = {
+			{ Name = "MARKINGS", Key = "R", Choices = {
+				P.Blood, Color3.fromRGB(40, 120, 220), P.Gold, Color3.fromRGB(40, 40, 40),
+			} },
+			{ Name = "EYES", Key = "Y", Choices = {
+				P.Gold, P.Crimson, P.Spirit, P.White,
+			} },
+			{ Name = "BODY", Key = "k", Choices = {
+				Color3.fromRGB(16, 10, 12), Color3.fromRGB(50, 20, 60), Color3.fromRGB(20, 40, 50),
+			} },
+			{ Name = "AURA", Key = "aura", Choices = {
+				P.Crimson, Color3.fromRGB(150, 90, 255), P.Gold, P.Spirit,
+			} },
+		},
+	},
+	{
+		Id = "Arrancar",
+		Name = "ARRANCAR",
+		Tagline = "A HOLLOW THAT TORE OFF ITS MASK",
+		Sprite = "Arrancar",
+		Accent = P.Ivory,
+		Backdrop = "Palace",
+		Colors = { h = Color3.fromRGB(30, 34, 50) },
+		Options = {
+			{ Name = "HAIR", Key = "h", Choices = {
+				Color3.fromRGB(30, 34, 50), Color3.fromRGB(230, 230, 240), Color3.fromRGB(60, 140, 110), Color3.fromRGB(170, 60, 120),
+			} },
+			{ Name = "MASK EYE", Key = "R", Choices = {
+				P.Blood, P.Spirit, P.Gold, Color3.fromRGB(60, 220, 120),
+			} },
+			{ Name = "SASH", Key = "B", Choices = {
+				P.Robe, P.Blood, Color3.fromRGB(110, 70, 180), P.Gold,
+			} },
+			{ Name = "AURA", Key = "aura", Choices = {
+				P.Ivory, Color3.fromRGB(60, 220, 120), P.Crimson, P.Spirit,
+			} },
+		},
+	},
 }
 
-Config.Stats = {
-	{ Name = "SPIRIT", Value = 0.82, Color = P.Spirit },
-	{ Name = "BLADE", Value = 0.64, Color = P.Steel },
-	{ Name = "SPEED", Value = 0.71, Color = P.Gold },
-	{ Name = "RESOLVE", Value = 0.55, Color = P.Blood },
+-- Control hints shown at the bottom of the menus.
+Config.Hints = {
+	Race = "< > CHOOSE   ENTER/A SELECT",
+	Customize = "^ v OPTION   < > CHANGE   ENTER/A CONFIRM   BACKSPACE/B RACE",
 }
 
 return Config

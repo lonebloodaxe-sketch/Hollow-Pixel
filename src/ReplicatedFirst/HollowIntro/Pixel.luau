@@ -132,6 +132,104 @@ function Pixel.skyline(w: number, h: number, seed: number): Grid
 	end)
 end
 
+-- A copy of a colour table with some keys replaced (palette swaps).
+function Pixel.colorsWith(base: { [string]: Color3 }, overrides: { [string]: Color3 }?): { [string]: Color3 }
+	local out = table.clone(base)
+	if overrides then
+		for key, color in overrides do
+			out[key] = color
+		end
+	end
+	return out
+end
+
+-- A colour table that paints every key of the sprite one flat colour
+-- (silhouettes for lightning and impact frames).
+function Pixel.silhouetteColors(rows: Grid, color: Color3): { [string]: Color3 }
+	local out: { [string]: Color3 } = {}
+	for _, row in rows do
+		for i = 1, #row do
+			local key = string.sub(row, i, i)
+			if key ~= "." then
+				out[key] = color
+			end
+		end
+	end
+	return out
+end
+
+-- A one-pixel ring outline (shockwaves, flash-step bursts).
+function Pixel.ring(size: number, key: string): Grid
+	local r = size / 2
+	return Pixel.generate(size, size, function(x, y)
+		local dx, dy = x - 0.5 - r, y - 0.5 - r
+		local d = math.sqrt(dx * dx + dy * dy)
+		if d <= r and d > r - 1.2 then
+			return key
+		end
+		return nil
+	end)
+end
+
+-- Ruined white-walled compounds: long pale walls with dark tiled roof caps.
+-- Some sections are intact, others are smashed into jagged stumps with
+-- cracks. Keys: G wall, x wall shadow/crack, D roof.
+function Pixel.ruins(w: number, h: number, seed: number): Grid
+	local rng = Random.new(seed)
+	local top: { number } = {} -- first wall row per column
+	local roof: { boolean } = {} -- column has a roof cap
+	local x = 1
+	while x <= w do
+		local width = rng:NextInteger(6, 14)
+		local broken = rng:NextNumber() < 0.55
+		local base = rng:NextInteger(math.floor(h * 0.35), math.floor(h * 0.75))
+		for i = x, math.min(w, x + width - 1) do
+			if broken then
+				top[i] = math.clamp(h - base + rng:NextInteger(-3, 4), 2, h)
+				roof[i] = false
+			else
+				top[i] = h - base
+				roof[i] = true
+			end
+		end
+		x += width
+	end
+	local crackRng = Random.new(seed + 7)
+	local cracks: { boolean } = {}
+	for i = 1, w * h do
+		cracks[i] = crackRng:NextNumber() < 0.05
+	end
+	return Pixel.generate(w, h, function(px, py)
+		local t = top[px]
+		if py < t then
+			return nil
+		end
+		if roof[px] and py <= t + 1 then
+			return "D"
+		end
+		if cracks[(py - 1) * w + px] or py >= h - 1 then
+			return "x"
+		end
+		if roof[px] and py == t + 2 then
+			return "x" -- shadow under the eaves
+		end
+		return "G"
+	end)
+end
+
+-- Rolling dunes (Hollow card backdrop). Key: n.
+function Pixel.dunes(w: number, h: number, seed: number): Grid
+	local rng = Random.new(seed)
+	local phase = rng:NextNumber(0, math.pi * 2)
+	return Pixel.generate(w, h, function(x, y)
+		local surface = h * 0.45 + math.sin(x / w * math.pi * 2.2 + phase) * h * 0.18
+		if y >= surface then
+			return "n"
+		end
+		return nil
+	end)
+end
+
 function Pixel.tween(obj: Instance, time: number, props: { [string]: any }, style: Enum.EasingStyle?, dir: Enum.EasingDirection?): Tween
 	local tween = TweenService:Create(
 		obj,
