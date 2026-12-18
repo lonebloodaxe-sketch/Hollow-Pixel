@@ -4,9 +4,11 @@
 -- The UI asks for available actions, calls act(), and plays back the
 -- returned events in order.
 --
--- Turn: the player acts, then the boss performs the move it telegraphed
--- last turn, then SP regenerates, the release timer ticks, and the boss
--- picks (and telegraphs) its next move.
+-- Turn: the player acts, then the enemy performs the move it telegraphed
+-- last turn, then SP regenerates, the release timer ticks, and the enemy
+-- picks (and telegraphs) its next move. The enemy ("boss" in the state)
+-- is any entry shaped like CombatConfig.Boss or CombatConfig.Hollows[i].
+-- An enemy with PatternGuarded starts behind a guard; others do not.
 
 local Engine = {}
 Engine.__index = Engine
@@ -16,6 +18,23 @@ export type Event = {
 	target: string?, -- "player" | "boss"
 	amount: number?,
 	text: string?,
+	crit: boolean?,
+}
+
+-- Stat bonus (a Hollow beast form's). See Config.HollowForms.
+export type Bonus = {
+	Hp: number?,
+	Sp: number?,
+	SpRegen: number?,
+	Power: number?,
+	Crit: number?,
+	Evade: number?,
+	Drain: number?,
+}
+
+export type Options = {
+	enemy: any?, -- defaults to config.Boss
+	bonus: Bonus?,
 }
 
 export type ActionInfo = {
@@ -31,6 +50,8 @@ type Fighter = { hp: number, maxHp: number }
 export type State = typeof(setmetatable(
 	{} :: {
 		config: any,
+		enemy: any,
+		bonus: Bonus,
 		raceId: string,
 		race: any,
 		rng: (number, number) -> number,
@@ -42,16 +63,30 @@ export type State = typeof(setmetatable(
 	Engine
 ))
 
-function Engine.new(config: any, raceId: string, rng: (number, number) -> number): State
+local function patternOf(enemy: any, guarded: boolean): { string }
+	if guarded and enemy.PatternGuarded then
+		return enemy.PatternGuarded
+	end
+	return enemy.PatternBroken or enemy.Pattern
+end
+
+function Engine.new(config: any, raceId: string, rng: (number, number) -> number, options: Options?): State
 	local race = config.Races[raceId] or config.Races.Shinigami
 	local p = config.Player
+	local enemy = (options and options.enemy) or config.Boss
+	local bonus: Bonus = (options and options.bonus) or {}
+	local maxHp = p.MaxHp + (bonus.Hp or 0)
+	local maxSp = p.MaxSp + (bonus.Sp or 0)
+	local guarded = enemy.PatternGuarded ~= nil
 	local self = setmetatable({
 		config = config,
+		enemy = enemy,
+		bonus = bonus,
 		raceId = if config.Races[raceId] then raceId else "Shinigami",
 		race = race,
 		rng = rng,
-		player = { hp = p.MaxHp, maxHp = p.MaxHp, sp = p.StartSp, maxSp = p.MaxSp, gauge = 0, releasedTurns = 0 },
-		boss = { hp = config.Boss.MaxHp, maxHp = config.Boss.MaxHp, guarded = true, charged = false, patternIndex = 1, nextMove = config.Boss.PatternGuarded[1] },
+		player = { hp = maxHp, maxHp = maxHp, sp = p.StartSp, maxSp = maxSp, gauge = 0, releasedTurns = 0 },
+		boss = { hp = enemy.MaxHp, maxHp = enemy.MaxHp, guarded = guarded, charged = false, patternIndex = 1, nextMove = patternOf(enemy, guarded)[1] },
 		turn = 1,
 		over = nil :: string?,
 	}, Engine)
@@ -63,7 +98,7 @@ function Engine.isReleased(self: State): boolean
 end
 
 function Engine.intent(self: State): string
-	return self.config.Boss.Moves[self.boss.nextMove].Intent
+	return self.enemy.Moves[self.boss.nextMove].Intent
 end
 
 function Engine.actions(self: State): { ActionInfo }
@@ -92,41 +127,17 @@ local function roll(self: State, range: { number }): number
 	return self.rng(range[1], range[2])
 end
 
+-- True with probability chance (0-1).
+local function chance(self: State, p: number?): boolean
+	return p ~= nil and p > 0 and self.rng(1, 100) <= math.floor(p * 100 + 0.5)
+end
+
 local function addGauge(self: State, amount: number)
 	if self:isReleased() then
 		return
 	end
 	local p = self.player
 	p.gauge = math.min(self.config.Player.GaugeMax, p.gauge + amount)
-end
-
--- Damage from the player to the boss, applying release and guard rules.
-local function hitBoss(self: State, events: { Event }, base: number, opts: { finisher: boolean?, pierce: number? })
-	local cfg = self.config
-	local released = self:isReleased()
-	local amount = base * (if released then cfg.Player.ReleasedMultiplier else 1)
-	local boss = self.boss
-
-	if boss.guarded and not opts.finisher then
-		local through = if released then cfg.Boss.ReleasedThroughGuard else cfg.Boss.GuardedMultiplier
-		through = math.max(through, opts.pierce or 0)
-		amount *= through
-	end
-	amount = math.floor(amount + 0.5)
-
-	if amount <= 0 then
-		table.insert(events, { kind = "blocked", target = "boss", amount = 0, text = "HE DOESN'T EVEN FLINCH" })
-	else
-		boss.hp = math.max(0, boss.hp - amount)
-		table.insert(events, { kind = "damage", target = "boss", amount = amount })
-	end
-
-	if opts.finisher and boss.guarded then
-		boss.guarded = false
-		boss.patternIndex = 0
-		table.insert(events, { kind = "guardBroken", target = "boss", text = "HIS GUARD SHATTERS" })
-	end
-	addGauge(self, cfg.Player.GaugeOnHit)
 end
 
 local function healPlayer(self: State, events: { Event }, amount: number)
@@ -138,10 +149,47 @@ local function healPlayer(self: State, events: { Event }, amount: number)
 	end
 end
 
+-- Damage from the player to the boss, applying release and guard rules.
+local function hitBoss(self: State, events: { Event }, base: number, opts: { finisher: boolean?, pierce: number? })
+	local cfg = self.config
+	local released = self:isReleased()
+	local amount = base * (if released then cfg.Player.ReleasedMultiplier else 1) * (1 + (self.bonus.Power or 0))
+	local boss = self.boss
+	local crit = chance(self, self.bonus.Crit)
+	if crit then
+		amount *= cfg.CritMultiplier or 1.5
+	end
+
+	if boss.guarded and not opts.finisher then
+		local through = if released then self.enemy.ReleasedThroughGuard else self.enemy.GuardedMultiplier
+		through = math.max(through, opts.pierce or 0)
+		amount *= through
+	end
+	amount = math.floor(amount + 0.5)
+
+	if amount <= 0 then
+		table.insert(events, { kind = "blocked", target = "boss", amount = 0, text = "HE DOESN'T EVEN FLINCH" })
+	else
+		boss.hp = math.max(0, boss.hp - amount)
+		table.insert(events, { kind = "damage", target = "boss", amount = amount, crit = crit or nil })
+		local drained = math.floor(amount * (self.bonus.Drain or 0))
+		if drained > 0 then
+			healPlayer(self, events, drained)
+		end
+	end
+
+	if opts.finisher and boss.guarded then
+		boss.guarded = false
+		boss.patternIndex = 0
+		table.insert(events, { kind = "guardBroken", target = "boss", text = "HIS GUARD SHATTERS" })
+	end
+	addGauge(self, cfg.Player.GaugeOnHit)
+end
+
 local function checkOver(self: State, events: { Event }): boolean
 	if self.boss.hp <= 0 then
 		self.over = "win"
-		table.insert(events, { kind = "win", text = self.config.Boss.Name .. " RETREATS" })
+		table.insert(events, { kind = "win", text = self.enemy.DefeatText or (self.enemy.Name .. " FALLS") })
 		return true
 	elseif self.player.hp <= 0 then
 		self.over = "lose"
@@ -153,7 +201,7 @@ end
 
 local function pickNextMove(self: State)
 	local boss = self.boss
-	local pattern = if boss.guarded then self.config.Boss.PatternGuarded else self.config.Boss.PatternBroken
+	local pattern = patternOf(self.enemy, boss.guarded)
 	boss.patternIndex = (boss.patternIndex % #pattern) + 1
 	boss.nextMove = pattern[boss.patternIndex]
 end
@@ -215,12 +263,15 @@ function Engine.act(self: State, actionId: string): { Event }
 		return events
 	end
 
-	-- The boss answers with the move it telegraphed.
-	local move = cfg.Boss.Moves[self.boss.nextMove]
+	-- The enemy answers with the move it telegraphed.
+	local move = self.enemy.Moves[self.boss.nextMove]
 	if move.Damage then
 		if stepping then
 			table.insert(events, { kind = "dodge", target = "player", text = "YOU VANISH. " .. move.Name .. " CUTS ONLY RAIN" })
 			hitBoss(self, events, roll(self, cfg.Actions.SpeedStep.Counter), {})
+		elseif chance(self, self.bonus.Evade) then
+			self.boss.charged = false
+			table.insert(events, { kind = "dodge", target = "player", text = "YOU SLIP PAST " .. move.Name })
 		else
 			local amount = roll(self, move.Damage)
 			if self.boss.charged then
@@ -241,7 +292,7 @@ function Engine.act(self: State, actionId: string): { Event }
 			table.insert(events, { kind = "say", text = "NOTHING TO DODGE" })
 		end
 	else
-		table.insert(events, { kind = "say", text = cfg.Boss.Name .. " " .. self:intent() })
+		table.insert(events, { kind = "say", text = self.enemy.Name .. " " .. self:intent() })
 		if stepping then
 			table.insert(events, { kind = "say", text = "NOTHING TO DODGE" })
 		end
@@ -252,7 +303,7 @@ function Engine.act(self: State, actionId: string): { Event }
 	end
 
 	-- End of turn.
-	p.sp = math.min(p.maxSp, p.sp + cfg.Player.SpRegen)
+	p.sp = math.min(p.maxSp, p.sp + cfg.Player.SpRegen + (self.bonus.SpRegen or 0))
 	if endReleaseNow then
 		p.releasedTurns = 0
 		table.insert(events, { kind = "releaseEnd", target = "player" })

@@ -1,6 +1,7 @@
--- Hollow Pixel: turn-based combat prototype, "First Encounter".
+-- Hollow Pixel: turn-based combat prototype.
+-- "First Encounter" against THE SOVEREIGN, then wild Hollows (NEXT HOLLOW).
 -- Starts after the intro (player attribute IntroFinished) and uses the race
--- and the universal avatar look picked there. The rules live in CombatEngine (pure Luau),
+-- and the character (or Hollow beast form) picked there. The rules live in CombatEngine (pure Luau),
 -- numbers in CombatConfig; this script is only the screen and playback.
 -- Client-side only: no server validation, nothing is saved.
 
@@ -17,7 +18,7 @@ local Config = require(introFolder:WaitForChild("Config"))
 local Pixel = require(introFolder:WaitForChild("Pixel"))
 local Stage = require(introFolder:WaitForChild("Stage"))
 local Battle = require(introFolder:WaitForChild("Battle"))
-local Avatar = require(introFolder:WaitForChild("Avatar"))
+local Character = require(introFolder:WaitForChild("Character"))
 
 local P = Config.Palette
 local C = Config.SpriteColors
@@ -45,16 +46,30 @@ local function raceById(id: string?): any
 end
 
 local race = raceById(player:GetAttribute("Race"))
-local look = Avatar.defaultLook()
+local look = Character.defaultLook()
 local custom = player:GetAttribute("Customization")
 if typeof(custom) == "string" then
 	local ok, data = pcall(HttpService.JSONDecode, HttpService, custom)
 	if ok and type(data) == "table" then
-		look = Avatar.sanitize(data.look)
+		look = Character.sanitize(data.look, race.Id)
 	end
 end
 local aura: Color3 = race.Accent
 local raceRules = CombatConfig.Races[race.Id]
+-- A Hollow fights as its beast form until it evolves.
+local form = if race.Id == "Hollow" then Character.form(look) else nil
+
+-- Wild Hollows that have art (the rest wait for theirs).
+local function drawnHollows(): { any }
+	local list = {}
+	for _, h in CombatConfig.Hollows do
+		local id = Config.Images[h.Image]
+		if id and id ~= "" then
+			table.insert(list, h)
+		end
+	end
+	return list
+end
 
 local function setCoreGui(enabled: boolean)
 	pcall(StarterGui.SetCoreGuiEnabled, StarterGui, Enum.CoreGuiType.All, enabled)
@@ -87,14 +102,15 @@ local function setBar(track: Frame, value: number, max: number)
 	Pixel.tween(fill, 0.3, { Size = UDim2.fromScale(math.clamp(value / max, 0, 1), 1) })
 end
 
-local function runEncounter(): string
+local function runEncounter(enemy: any): string
+	local isBoss = enemy == CombatConfig.Boss
 	setCoreGui(false)
 	local stage = Stage.new("HollowCombat", 900)
 	stage.skipButton.Visible = false
 	stage:setCinematic(false)
 	local state = Engine.new(CombatConfig, race.Id, function(a, b)
 		return math.random(a, b)
-	end)
+	end, { enemy = enemy, bonus = if form then form.Bonus else nil })
 
 	local scene = stage:newScene(P.Black)
 	Battle.buildRuins(scene)
@@ -105,25 +121,43 @@ local function runEncounter(): string
 	-- Fighters.
 	local playerPos = UDim2.fromScale(0.26, 0.66)
 	local bossPos = UDim2.fromScale(0.76, 0.66)
-	local playerAvatar: Avatar.Controller
+	local playerChar: Character.Controller
 	local playerSprite: GuiObject
 
-	-- The same universal avatar for every race. Released, its outline
-	-- burns in the race colour instead of swapping the body.
+	-- The customized character. Released, it glows in the race colour. A
+	-- Hollow shows its beast form and becomes its Arrancar self (the
+	-- customized character) while evolved.
 	local function buildPlayerSprite(released: boolean)
-		if playerAvatar then
-			playerAvatar:destroy()
+		if playerChar then
+			playerChar:destroy()
 		end
-		local overrides = if released then { k = aura, S = aura:Lerp(Color3.new(1, 1, 1), 0.3) } else nil
-		playerAvatar = Avatar.new(look, overrides)
-		playerSprite = playerAvatar.root
+		local height
+		if form and not released then
+			playerChar = Character.beast(form.Image, "right")
+			height = 0.36
+		else
+			playerChar = Character.new(look, race.Id)
+			height = 0.44
+			if released then
+				playerChar:setGlow(aura)
+			end
+		end
+		playerSprite = playerChar.root
 		playerSprite.Parent = scene
-		Stage.place(playerSprite, Vector2.new(0.5, 1), playerPos, UDim2.fromScale(1, 0.32), 7)
+		Stage.place(playerSprite, Vector2.new(0.5, 1), playerPos, UDim2.fromScale(1, height), 7)
 	end
 	buildPlayerSprite(false)
 
-	local boss = Stage.character("Sovereign", { face = "left" })
-	Stage.placeCharacter(boss, scene, Vector2.new(0.5, 1), bossPos, 0.42, 7)
+	local boss: GuiObject
+	if isBoss then
+		boss = Stage.character("Sovereign", { face = "left" })
+		Stage.placeCharacter(boss, scene, Vector2.new(0.5, 1), bossPos, 0.42, 7)
+	else
+		local beast = Character.beast(enemy.Image, "left")
+		boss = beast.root
+		boss.Parent = scene
+		Stage.place(boss, Vector2.new(0.5, 1), bossPos + UDim2.fromScale(0, 0.02), UDim2.fromScale(1, 0.4), 7)
+	end
 
 	-- Guard shimmer around the boss while his guard holds.
 	local guardRing = Pixel.sprite(Pixel.ring(28, "S"), C, scene)
@@ -139,7 +173,7 @@ local function runEncounter(): string
 
 	-- Boss panel (top-left) and intent (top-right).
 	local bossPanel = Stage.panel(scene, UDim2.fromScale(0.03, 0.04), UDim2.fromScale(0.34, 0.1), 12)
-	Stage.label(bossPanel, CombatConfig.Boss.Name, UDim2.fromScale(0.04, 0.12), UDim2.fromScale(0.6, 0.28), P.Gold, 13)
+	Stage.label(bossPanel, enemy.Name, UDim2.fromScale(0.04, 0.12), UDim2.fromScale(0.6, 0.28), P.Gold, 13)
 	local guardTag = Stage.label(bossPanel, "GUARD", UDim2.fromScale(0.7, 0.12), UDim2.fromScale(0.26, 0.28), P.RivalBlade, 13)
 	guardTag.TextXAlignment = Enum.TextXAlignment.Right
 	local bossHp = bar(bossPanel, UDim2.fromScale(0.04, 0.58), UDim2.fromScale(0.92, 0.22), P.Blood, 13)
@@ -148,7 +182,7 @@ local function runEncounter(): string
 	Stage.label(intentPanel, "NEXT", UDim2.fromScale(0.04, 0.12), UDim2.fromScale(0.3, 0.26), P.Bone, 13)
 	local intentText = Stage.label(intentPanel, "", UDim2.fromScale(0.04, 0.52), UDim2.fromScale(0.92, 0.3), P.White, 13)
 
-	local log = Stage.label(scene, CombatConfig.EncounterTitle, UDim2.fromScale(0.5, 0.17), UDim2.fromScale(0.7, 0.035), P.White, 14)
+	local log = Stage.label(scene, if isBoss then CombatConfig.EncounterTitle else "WILD HOLLOW", UDim2.fromScale(0.5, 0.17), UDim2.fromScale(0.7, 0.035), P.White, 14)
 	log.AnchorPoint = Vector2.new(0.5, 0)
 	log.TextXAlignment = Enum.TextXAlignment.Center
 	local logStroke = Instance.new("UIStroke")
@@ -157,7 +191,7 @@ local function runEncounter(): string
 
 	-- Bottom command panel.
 	local command = Stage.panel(scene, UDim2.fromScale(0.03, 0.72), UDim2.fromScale(0.94, 0.24), 12)
-	Stage.label(command, race.Name, UDim2.fromScale(0.02, 0.06), UDim2.fromScale(0.3, 0.12), race.Accent, 13)
+	Stage.label(command, if form then race.Name .. " - " .. form.Name else race.Name, UDim2.fromScale(0.02, 0.06), UDim2.fromScale(0.34, 0.12), race.Accent, 13)
 	Stage.label(command, "HP", UDim2.fromScale(0.02, 0.26), UDim2.fromScale(0.05, 0.1), P.Bone, 13)
 	local hpBar = bar(command, UDim2.fromScale(0.08, 0.27), UDim2.fromScale(0.26, 0.08), P.Blood, 13)
 	Stage.label(command, "SP", UDim2.fromScale(0.02, 0.42), UDim2.fromScale(0.05, 0.1), P.Bone, 13)
@@ -187,7 +221,7 @@ local function runEncounter(): string
 		setBar(hpBar, p.hp, p.maxHp)
 		setBar(spBar, p.sp, p.maxSp)
 		setBar(gaugeBar, if state:isReleased() then p.releasedTurns else p.gauge, if state:isReleased() then CombatConfig.Player.ReleasedTurns else CombatConfig.Player.GaugeMax)
-		gaugeLabel.Text = if state:isReleased() then raceRules.ReleaseName .. " " .. p.releasedTurns .. " TURNS" else raceRules.ReleaseName .. " GAUGE"
+		gaugeLabel.Text = if state:isReleased() then (raceRules.ReleasedName or raceRules.ReleaseName) .. " " .. p.releasedTurns .. " TURNS" else raceRules.ReleaseName .. " GAUGE"
 		numbers.Text = string.format("HP %d/%d  SP %d/%d", p.hp, p.maxHp, p.sp, p.maxSp)
 		setBar(bossHp, state.boss.hp, state.boss.maxHp)
 		guardTag.Visible = state.boss.guarded
@@ -263,33 +297,51 @@ local function runEncounter(): string
 
 	local currentAction: string? = nil
 
+	-- The effect for the action being played (an evolved Hollow uses a blade).
+	local function playerFx(): any
+		local action = currentAction or "Strike"
+		local released = raceRules.ReleasedFx
+		if released and state:isReleased() and released[action] then
+			return released[action]
+		end
+		local fx = raceRules.Fx
+		return fx and (fx[action] or fx.Strike)
+	end
+
 	local function play(events: { any })
 		for _, e in events do
 			if e.text then
 				log.Text = e.text
 			end
 			if e.kind == "damage" and e.target == "boss" then
-				local fx = raceRules.Fx and raceRules.Fx[currentAction or "Strike"] or (raceRules.Fx and raceRules.Fx.Strike)
-				playerAvatar:slash()
+				local fx = playerFx()
 				if not fx or fx.kind == "slash" then
 					lunge(playerSprite, playerPos, UDim2.fromScale(0.6, 0.66))
+				else
+					playerChar:slash()
 				end
 				stage:playSound(Config.Sounds.Clang, 0.7)
 				attackFx(fx, playerHit, bossHit, aura)
-				popNumber(bossHit, tostring(e.amount), P.White)
-				stage:shake(0.25, 8)
+				if e.crit then
+					popNumber(bossHit, e.amount .. "!", P.Gold)
+					stage:shake(0.35, 14)
+				else
+					popNumber(bossHit, tostring(e.amount), P.White)
+					stage:shake(0.25, 8)
+				end
 			elseif e.kind == "blocked" then
-				local fx = raceRules.Fx and raceRules.Fx[currentAction or "Strike"] or (raceRules.Fx and raceRules.Fx.Strike)
-				playerAvatar:slash()
+				local fx = playerFx()
 				if not fx or fx.kind == "slash" then
 					lunge(playerSprite, playerPos, UDim2.fromScale(0.6, 0.66))
+				else
+					playerChar:slash()
 				end
 				stage:playSound(Config.Sounds.Clang, 0.7)
 				attackFx(fx, playerHit, bossHit, P.Gold)
 				popNumber(bossHit, "0", P.RivalBlade)
 			elseif e.kind == "damage" and e.target == "player" then
 				lunge(boss, bossPos, UDim2.fromScale(0.68, 0.66))
-				attackFx(CombatConfig.Boss.Fx, bossHit, playerHit, P.RivalBlade)
+				attackFx(enemy.Fx, bossHit, playerHit, P.RivalBlade)
 				popNumber(playerHit, tostring(e.amount), P.Crimson)
 				stage:flash(P.Blood, 0.03, 0.02, 0.2)
 				stage:shake(0.3, 10)
@@ -297,7 +349,7 @@ local function runEncounter(): string
 				popNumber(playerHit, "+" .. e.amount, Color3.fromRGB(90, 230, 120))
 			elseif e.kind == "dodge" then
 				lunge(boss, bossPos, UDim2.fromScale(0.68, 0.66))
-				attackFx(CombatConfig.Boss.Fx, bossHit, playerHit - Vector2.new(0.1, 0), P.RivalBlade)
+				attackFx(enemy.Fx, bossHit, playerHit - Vector2.new(0.1, 0), P.RivalBlade)
 				playerSprite.Visible = false
 				stage:playSound(Config.Sounds.FlashStep, 0.8)
 				rain:freeze(Vector2.new(playerHit.X, playerHit.Y), Config.Rain.FreezeRadius * 0.8, 0.7)
@@ -311,9 +363,12 @@ local function runEncounter(): string
 				buildPlayerSprite(true)
 				stage:shockwave(scene, playerHit, P.Crimson, 0.05, 0.9, 0.5)
 				stage:particles(scene, 1.5, P.Crimson, 40, 6, Rect.new(0.2, 0.4, 0.32, 0.66))
+				if form then
+					log.Text = "EVOLVES INTO AN " .. (race.Evolution or "ARRANCAR")
+				end
 			elseif e.kind == "releaseEnd" then
 				buildPlayerSprite(false)
-				log.Text = raceRules.ReleaseName .. " FADES"
+				log.Text = (raceRules.ReleasedName or raceRules.ReleaseName) .. " FADES"
 			elseif e.kind == "guardBroken" then
 				stage:playSound(Config.Sounds.Impact, 1)
 				stage:flash(P.White, 0.02, 0.1, 0.5)
@@ -398,7 +453,7 @@ local function runEncounter(): string
 
 	refresh()
 	task.wait(1.2)
-	log.Text = "HIS GUARD WON'T BREAK TO ORDINARY BLADES"
+	log.Text = if state.boss.guarded then "HIS GUARD WON'T BREAK TO ORDINARY BLADES" else enemy.Name .. " BLOCKS YOUR PATH"
 
 	while result == nil do
 		task.wait(0.1)
@@ -415,13 +470,14 @@ local function runEncounter(): string
 	veil.ZIndex = 20
 	veil.Parent = scene
 	Pixel.tween(veil, 0.6, { BackgroundTransparency = 0.25 })
-	local headline = Stage.label(scene, if result == "win" then CombatConfig.Boss.Name .. " RETREATS" else "YOU FALL IN THE RAIN", UDim2.fromScale(0.5, 0.4), UDim2.fromScale(0.8, 0.07), if result == "win" then P.Gold else P.Crimson, 21)
+	local headline = Stage.label(scene, if result == "win" then (enemy.DefeatText or enemy.Name .. " FALLS") else "YOU FALL IN THE RAIN", UDim2.fromScale(0.5, 0.4), UDim2.fromScale(0.8, 0.07), if result == "win" then P.Gold else P.Crimson, 21)
 	headline.AnchorPoint = Vector2.new(0.5, 0.5)
 	headline.TextXAlignment = Enum.TextXAlignment.Center
 
 	local choice: string? = nil
 	local buttons: { { b: TextButton, s: UIStroke, id: string } } = {}
-	local labels = if result == "win" then { { "CONTINUE", "close" } } else { { "RETRY", "retry" }, { "CLOSE", "close" } }
+	local nextLabel = if #drawnHollows() > 0 then { "NEXT HOLLOW", "next" } else { "CONTINUE", "close" }
+	local labels = if result == "win" then { nextLabel, { "CLOSE", "close" } } else { { "RETRY", "retry" }, { "CLOSE", "close" } }
 	for i, item in labels do
 		local x = 0.5 + (i - (#labels + 1) / 2) * 0.22
 		local b, s = Stage.button(scene, item[1], UDim2.fromScale(x, 0.56), UDim2.fromScale(0.18, 0.07), 21)
@@ -440,7 +496,7 @@ local function runEncounter(): string
 	end
 	drawEnd()
 	stage:onAction(function(action)
-		if action == "left" or action == "right" then
+		if (action == "left" or action == "right") and #buttons > 1 then
 			endFocus = if endFocus == 1 then #buttons else 1
 			drawEnd()
 		elseif action == "confirm" then
@@ -455,10 +511,12 @@ local function runEncounter(): string
 	return choice :: string
 end
 
--- Retry loops; any error closes the screen so the player is never stuck.
+-- Retry and next-Hollow loops; any error closes the screen so the player
+-- is never stuck.
 task.spawn(function()
+	local enemy = CombatConfig.Boss
 	while true do
-		local ok, choice = pcall(runEncounter)
+		local ok, choice = pcall(runEncounter, enemy)
 		if not ok then
 			warn("[HollowCombat] encounter failed, closing:", choice)
 			local gui = player.PlayerGui:FindFirstChild("HollowCombat")
@@ -468,7 +526,14 @@ task.spawn(function()
 			setCoreGui(true)
 			return
 		end
-		if choice ~= "retry" then
+		if choice == "next" then
+			local pool = drawnHollows()
+			local pick = pool[math.random(1, #pool)]
+			if pick == enemy and #pool > 1 then
+				pick = pool[(table.find(pool, pick) :: number) % #pool + 1]
+			end
+			enemy = pick
+		elseif choice ~= "retry" then
 			return
 		end
 	end

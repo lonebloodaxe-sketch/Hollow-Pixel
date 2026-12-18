@@ -1,4 +1,4 @@
--- Hollow Pixel: race selection (Shinigami, Hollow, Arrancar).
+-- Hollow Pixel: race selection (Shinigami, Hollow, Quincy).
 -- No characters or portraits: each race is an original illustrated emblem
 -- with its own light, fog, particles and environment. The whole screen
 -- takes on the focused race's environment and colour.

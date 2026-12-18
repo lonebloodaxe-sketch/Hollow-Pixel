@@ -31,9 +31,10 @@ CombatConfig.Actions = {
 	Release = { Name = "RELEASE", Sp = 0 }, -- needs a full gauge
 }
 
--- Each race has its own skill and its own flavour of Release. Every race
--- uses the same universal avatar; Release lights its outline in the race
--- colour (see HollowCombat/init.client.luau).
+-- Each race has its own skill and its own flavour of Release. Shinigami
+-- and Quincy glow in their race colour when released. A Hollow fights as
+-- its beast form (Config.HollowForms, with that form's stat bonus) and
+-- EVOLVE turns it into its Arrancar shape for the release turns.
 CombatConfig.Races = {
 	Shinigami = {
 		Skill = { Name = "SPIRIT SLASH", Damage = { 18, 24 }, Sp = 15 },
@@ -49,26 +50,35 @@ CombatConfig.Races = {
 	Hollow = {
 		Skill = { Name = "RAVAGE", Damage = { 14, 18 }, Sp = 15, Heal = 10 },
 		ReleaseName = "EVOLVE",
+		ReleasedName = "ARRANCAR", -- shown while evolved
 		Fx = {
 			Strike = { kind = "slash", image = "FxClaw" },
 			Skill = { kind = "slash", image = "FxClaw", size = 0.45 },
 			Finisher = { kind = "shot", image = "FxCrescent", size = 0.55, count = 2 },
 		},
+		-- While evolved the Arrancar fights with a blade.
+		ReleasedFx = {
+			Strike = { kind = "slash", image = "FxSlash" },
+			Skill = { kind = "slash", image = "FxSlash", size = 0.45 },
+		},
 		Finisher = { Name = "CRIMSON ROAR", Damage = { 40, 48 }, Heal = 15 },
 	},
-	Arrancar = {
-		Skill = { Name = "VOID LANCE", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35 },
-		ReleaseName = "AWAKEN",
+	Quincy = {
+		Skill = { Name = "LIGHT ARROW", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35 },
+		ReleaseName = "ASCEND",
 		Fx = {
-			Strike = { kind = "slash", image = "FxSlash" },
-			Skill = { kind = "shot", image = "FxCrescent", size = 0.26 },
-			Finisher = { kind = "shot", image = "FxCrescent", size = 0.5, count = 3 },
+			Strike = { kind = "shot", image = "FxArrow", size = 0.2 },
+			Skill = { kind = "shot", image = "FxArrow", size = 0.28 },
+			Finisher = { kind = "shot", image = "FxArrow", size = 0.32, count = 5 },
 		},
-		Finisher = { Name = "HOLLOW FLARE", Damage = { 46, 54 } },
+		Finisher = { Name = "STAR VOLLEY", Damage = { 46, 54 } },
 	},
 }
 
--- THE SOVEREIGN. While his guard holds, ordinary attacks do nothing;
+-- Crit hits (Hollow form bonus) deal this much more.
+CombatConfig.CritMultiplier = 1.5
+
+-- THE SOVEREIGN, the first encounter. While his guard holds, ordinary attacks do nothing;
 -- released attacks get half through; a finisher breaks it for good.
 CombatConfig.Boss = {
 	Name = "THE SOVEREIGN",
@@ -88,6 +98,55 @@ CombatConfig.Boss = {
 	},
 	PatternGuarded = { "Observe", "Edge", "Edge", "Gather", "Judgement" },
 	PatternBroken = { "Edge", "Sweep", "Gather", "Judgement", "Sweep" },
+	DefeatText = "THE SOVEREIGN RETREATS",
+}
+
+-- Wild Hollows fought after the first encounter ("NEXT HOLLOW"). Image is
+-- a key in the intro's Config.Images; a Hollow whose image is still "" is
+-- left out of the rotation until its art exists. No guard: every hit lands.
+-- Each turn a Hollow follows its Pattern: a light attack, a charge (its
+-- next hit lands 25% harder) and a heavy attack it telegraphs a turn ahead.
+type Move = { string | number }
+local function hollow(id: string, name: string, hp: number, light: Move, heavy: Move, charge: { string }): any
+	return {
+		Id = id,
+		Name = name,
+		Image = "Hollow" .. id,
+		MaxHp = hp,
+		Fx = { kind = "slash", image = "FxClaw", size = 0.3 },
+		Moves = {
+			Light = { Intent = light[1], Name = light[2], Damage = { light[3], light[4] } },
+			Heavy = { Intent = heavy[1], Name = heavy[2], Damage = { heavy[3], heavy[4] } },
+			Charge = { Intent = charge[1], Name = charge[2], Charge = true },
+		},
+		Pattern = { "Light", "Light", "Charge", "Heavy" },
+		DefeatText = name .. " DISSOLVES",
+	}
+end
+
+CombatConfig.Hollows = {
+	-- The four beast forms also roam wild.
+	hollow("Scorpion", "STING SCORPION", 150, { "RAISES ITS CLAWS", "PINCER", 11, 15 }, { "ARCHES ITS TAIL", "VENOM STING", 24, 28 }, { "SKITTERS SIDEWAYS", "SKITTER" }),
+	hollow("Gorilla", "BONE GORILLA", 200, { "POUNDS ITS CHEST", "HAMMER FIST", 13, 17 }, { "RAISES BOTH FISTS", "GROUND BREAKER", 26, 30 }, { "ROARS", "WAR ROAR" }),
+	hollow("Serpent", "PALE SERPENT", 160, { "FLICKS ITS TONGUE", "FANG", 10, 14 }, { "COILS TIGHT", "CRUSHING COIL", 22, 26 }, { "SHEDS ITS SKIN", "SHED" }),
+	hollow("Raven", "BLACK RAVEN", 130, { "CIRCLES ABOVE", "TALON DIVE", 12, 16 }, { "SPREADS ITS WINGS", "FEATHER STORM", 22, 26 }, { "VANISHES INTO SHADOW", "SHADOW" }),
+	-- Wild only.
+	hollow("Mantis", "BLADE MANTIS", 140, { "SWAYS ITS SCYTHES", "TWIN SCYTHE", 12, 16 }, { "CROSSES ITS BLADES", "SCYTHE FLURRY", 24, 28 }, { "GOES STILL", "PRAY" }),
+	hollow("Spider", "HOLLOW WIDOW", 150, { "TWITCHES ITS LEGS", "BITE", 10, 14 }, { "SPINS A WIDE WEB", "WEB SNARE", 20, 24 }, { "WEAVES IN THE DARK", "WEAVE" }),
+	hollow("Wolf", "GRAVE WOLF", 140, { "BARES ITS FANGS", "REND", 12, 16 }, { "HOWLS AT THE MOON", "PACK FRENZY", 22, 26 }, { "CIRCLES YOU", "STALK" }),
+	hollow("Boar", "TUSK BOAR", 180, { "PAWS THE GROUND", "GORE", 12, 16 }, { "LOWERS ITS TUSKS", "STAMPEDE", 26, 30 }, { "SNORTS", "BRISTLE" }),
+	hollow("Crab", "IRON CRAB", 190, { "CLACKS ITS CLAW", "CLAMP", 10, 14 }, { "HUNKERS DOWN", "SHELL CRUSH", 22, 26 }, { "HARDENS ITS SHELL", "HARDEN" }),
+	hollow("Centipede", "HUNDRED-LEG", 150, { "RIPPLES ITS LEGS", "LASH", 11, 15 }, { "REARS UP HIGH", "COIL STRIKE", 23, 27 }, { "BURROWS", "BURROW" }),
+	hollow("Owl", "HUSH OWL", 130, { "TURNS ITS HEAD", "SILENT TALON", 11, 15 }, { "FIXES ITS EYES ON YOU", "DREAD GAZE", 22, 26 }, { "FLUFFS ITS FEATHERS", "HUSH" }),
+	hollow("Shark", "SAND SHARK", 170, { "CIRCLES BELOW", "BITE", 12, 16 }, { "SURGES UP", "BREACH", 26, 30 }, { "SMELLS BLOOD", "BLOOD SCENT" }),
+	hollow("Toad", "BOG TOAD", 170, { "PUFFS ITS THROAT", "TONGUE WHIP", 10, 14 }, { "SQUATS LOW", "BODY SLAM", 24, 28 }, { "CROAKS", "SWELL" }),
+	hollow("Moth", "ASH MOTH", 120, { "FLUTTERS", "DUST WING", 10, 14 }, { "GLOWS FAINTLY", "BLINDING SCALES", 20, 24 }, { "DRIFTS TO THE LIGHT", "DRIFT" }),
+	hollow("Hyena", "GRIN HYENA", 140, { "CACKLES", "SNAP", 11, 15 }, { "LAUGHS AND LUNGES", "MAULING", 22, 26 }, { "LICKS ITS LIPS", "HUNGER" }),
+	hollow("Bull", "HORN BULL", 190, { "SCRAPES A HOOF", "HORN HOOK", 12, 16 }, { "LOWERS ITS HORNS", "CHARGE", 28, 32 }, { "STEAMS", "FURY" }),
+	hollow("Jelly", "DRIFT JELLY", 130, { "TRAILS ITS TENDRILS", "STING", 9, 13 }, { "PULSES", "SHOCK WAVE", 20, 24 }, { "GLOWS", "PULSE" }),
+	hollow("Lizard", "SCALE LIZARD", 150, { "FLICKS ITS TAIL", "TAIL WHIP", 11, 15 }, { "OPENS ITS JAWS", "JAW SNAP", 22, 26 }, { "BASKS", "BASK" }),
+	hollow("Golem", "MASK GOLEM", 230, { "GRINDS FORWARD", "STONE FIST", 12, 16 }, { "RAISES A BOULDER", "LANDSLIDE", 28, 32 }, { "GATHERS RUBBLE", "RUBBLE" }),
+	hollow("Bat", "HOLLOW BAT", 120, { "SCREECHES", "BITE", 10, 14 }, { "DIVES FROM ABOVE", "SONIC SHRIEK", 20, 24 }, { "HANGS IN THE DARK", "ROOST" }),
 }
 
 return CombatConfig

@@ -5,8 +5,8 @@
 --   1. Title over the illustrated map       (Battle.title)
 --   2. KAZEA's opening on the rainy sky,    (Battle.fight)
 --      one CLASH button, scripted clash, white-out. Cannot be lost.
---   3. Race select: Shinigami / Hollow / Arrancar by emblem (RaceSelect.run)
---   4. Universal avatar, with Back to race  (Customize.run)
+--   3. Race select: Shinigami / Hollow / Quincy by emblem (RaceSelect.run)
+--   4. Character customization, with Back to race  (Customize.run)
 --   5. Finish: fade out, restore CoreGui, signal completion
 --
 -- SKIP (button, Tab, gamepad Y) jumps from the title or opening straight to
@@ -34,7 +34,7 @@ local Stage = require(script:WaitForChild("Stage"))
 local Battle = require(script:WaitForChild("Battle"))
 local RaceSelect = require(script:WaitForChild("RaceSelect"))
 local Customize = require(script:WaitForChild("Customize"))
-local Avatar = require(script:WaitForChild("Avatar"))
+local Character = require(script:WaitForChild("Character"))
 
 local finishedEvent = Instance.new("BindableEvent")
 finishedEvent.Name = "IntroFinished"
@@ -81,8 +81,9 @@ local function finish(selection: Customize.Result?)
 
 	local payload = nil
 	if selection and selection.action == "confirm" and selection.look then
-		local look = Avatar.sanitize(selection.look)
-		payload = { race = selection.race, look = look, appearance = Avatar.describe(look) }
+		local raceId = selection.race or "Shinigami"
+		local look = Character.sanitize(selection.look, raceId)
+		payload = { race = selection.race, look = look, appearance = Character.describe(look, raceId) }
 		-- Client-side only. Nothing here is saved.
 		player:SetAttribute("Race", selection.race)
 		player:SetAttribute("Customization", HttpService:JSONEncode(payload))
@@ -145,7 +146,7 @@ local function menus()
 	stage.flashFrame:ClearAllChildren()
 
 	local raceIndex = 1
-	local look: Avatar.Look? = nil
+	local look: Character.Look? = nil
 	while true do
 		raceIndex = RaceSelect.run(stage, raceIndex)
 		local result = Customize.run(stage, raceIndex, look)

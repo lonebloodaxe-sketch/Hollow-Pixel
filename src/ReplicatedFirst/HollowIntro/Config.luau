@@ -52,7 +52,7 @@ Config.Images = {
 	-- Race emblems (transparent). Race select shows these, never characters.
 	EmblemShinigami = "rbxassetid://106245672114441",
 	EmblemHollow = "rbxassetid://112334077371512",
-	EmblemArrancar = "rbxassetid://100403816722129",
+	EmblemQuincy = "rbxassetid://80289621523510",
 	-- Attack effects (transparent images), animated in code.
 	FxSlash = "rbxassetid://96412240681429", -- sword arc
 	FxCrescent = "rbxassetid://112263087863570", -- flying crimson crescent wave
@@ -60,6 +60,29 @@ Config.Images = {
 	FxPaleBlade = "rbxassetid://114700665168850", -- the Sovereign's pale-light blast
 	FxClaw = "rbxassetid://139098068170686", -- hollow claw marks
 	FxImpact = "rbxassetid://98445262712517", -- hit burst
+	-- Hollows (transparent, 1024 x 1024, facing left). The first four are
+	-- the beast forms a Hollow player can pick; all of them appear as enemies.
+	HollowScorpion = "rbxassetid://132197941119020",
+	HollowGorilla = "rbxassetid://108719448318160",
+	HollowSerpent = "rbxassetid://120578266803294",
+	HollowRaven = "rbxassetid://97395954167641",
+	HollowMantis = "rbxassetid://108913264074342",
+	HollowSpider = "rbxassetid://138724893630916",
+	HollowWolf = "rbxassetid://116602121513766",
+	HollowBoar = "rbxassetid://97335765683231",
+	-- Not drawn yet (enemies without art are left out of the rotation).
+	HollowCrab = "",
+	HollowCentipede = "",
+	HollowOwl = "",
+	HollowShark = "",
+	HollowToad = "",
+	HollowMoth = "",
+	HollowHyena = "",
+	HollowBull = "",
+	HollowJelly = "",
+	HollowLizard = "",
+	HollowGolem = "",
+	HollowBat = "",
 }
 
 -- Pixel size of each uploaded image (for aspect ratio and mirroring).
@@ -69,7 +92,7 @@ Config.ImageSizes = {
 	SkyRain = Vector2.new(1376, 768),
 	EmblemShinigami = Vector2.new(1254, 1254),
 	EmblemHollow = Vector2.new(1254, 1254),
-	EmblemArrancar = Vector2.new(1254, 1254),
+	EmblemQuincy = Vector2.new(1254, 1254),
 	FxSlash = Vector2.new(1672, 941),
 	FxCrescent = Vector2.new(1536, 1024),
 	FxArrow = Vector2.new(1672, 941),
@@ -89,6 +112,26 @@ Config.ImageFacing = {
 	Reaper = "right",
 	ReaperReleased = "right",
 	Sovereign = "left",
+	HollowScorpion = "left",
+	HollowGorilla = "left",
+	HollowSerpent = "left",
+	HollowRaven = "left",
+	HollowMantis = "left",
+	HollowSpider = "left",
+	HollowWolf = "left",
+	HollowBoar = "left",
+	HollowCrab = "left",
+	HollowCentipede = "left",
+	HollowOwl = "left",
+	HollowShark = "left",
+	HollowToad = "left",
+	HollowMoth = "left",
+	HollowHyena = "left",
+	HollowBull = "left",
+	HollowJelly = "left",
+	HollowLizard = "left",
+	HollowGolem = "left",
+	HollowBat = "left",
 }
 
 -- Optional server hook. If a RemoteEvent with this name exists in
@@ -309,6 +352,8 @@ Config.Clash = {
 -- only the emblem image, light, fog and particles: no characters.
 -- Emblem: key in Config.Images. Accent: the colour the screen lights with.
 -- Backdrop: the environment drawn behind the race (RaceSelect.backdrop).
+-- Evolution: a Hollow is not a separate race from an Arrancar; it becomes
+-- one when it evolves in battle (see HollowCombat).
 Config.Races = {
 	{
 		Id = "Shinigami",
@@ -323,81 +368,125 @@ Config.Races = {
 		Id = "Hollow",
 		Name = "HOLLOW",
 		Tagline = "HUNGER BEHIND A WHITE MASK",
-		Lines = { "FERAL CLAWS, LIFE DRAIN", "EVOLVES IN BATTLE" },
+		Lines = { "CHOOSE A BEAST FORM", "EVOLVES INTO ARRANCAR" },
 		Emblem = "EmblemHollow",
 		Accent = P.Crimson,
 		Backdrop = "Desert",
+		Evolution = "ARRANCAR",
 	},
 	{
-		Id = "Arrancar",
-		Name = "ARRANCAR",
-		Tagline = "A HOLLOW THAT BROKE ITS MASK",
-		Lines = { "PIERCING VOID LANCE", "AWAKENED SEALED BLADE" },
-		Emblem = "EmblemArrancar",
-		Accent = Color3.fromRGB(196, 232, 110),
-		Backdrop = "Palace",
+		Id = "Quincy",
+		Name = "QUINCY",
+		Tagline = "ARCHER OF GATHERED LIGHT",
+		Lines = { "PIERCING LIGHT ARROWS", "ASCENDED FORM" },
+		Emblem = "EmblemQuincy",
+		Accent = Color3.fromRGB(190, 220, 255),
+		Backdrop = "Spire",
 	},
 }
 
--- The universal avatar: one body for every race, built in layers (body,
--- outfit, hair) from AvatarArt.luau. Race never changes it; the race only
--- themes the screen around it.
-Config.Avatar = {
-	IdleFrameTime = 0.55, -- seconds per breathing frame
-	-- The slash: poses from AvatarArt.Poses with how long each is held.
-	Slash = {
-		{ Pose = "Windup", Time = 0.14 },
-		{ Pose = "Strike", Time = 0.28 },
+-- The player character: illustrated layers stacked in one frame. Every
+-- layer is the same 532 x 1024 transparent canvas (body, then clothing,
+-- then hair), so they line up exactly. Hair art is light silver so
+-- ImageColor3 can tint it to any hair colour.
+Config.Character = {
+	CanvasSize = Vector2.new(532, 1024),
+	Body = "rbxassetid://120029887060931",
+	Hair = {
+		{ Name = "SPIKED", Image = "rbxassetid://83777436424937" },
+		{ Name = "WILD", Image = "rbxassetid://131590175137966" },
+		{ Name = "CROP", Image = "rbxassetid://113838925797741" },
+		{ Name = "CURTAIN", Image = "rbxassetid://70400320494356" },
+		{ Name = "LONG", Image = "rbxassetid://88467777008833" },
+		{ Name = "PONYTAIL", Image = "rbxassetid://112152726445191" },
+		{ Name = "SLICKED", Image = "rbxassetid://75236166683232" },
+		{ Name = "UNDERCUT", Image = "rbxassetid://118466223635371" },
+		{ Name = "WOLF CUT", Image = "rbxassetid://90906329411002" },
 	},
-	PreviewSlashEvery = 4.5, -- customization preview slashes on its own (0 = off)
-	-- INTEGRATION POINT for rigged 3D animation. The avatar here is a 2D
-	-- pixel sprite animated by frame swaps, so nothing loads these. When a
-	-- rigged character exists, put its Animation asset ids here and call
-	-- Avatar.playRigAnimation(animator, "Idle" / "Slash").
-	AnimationIds = {
-		Idle = "",
-		Slash = "",
-	},
-	-- Fixed colours (keys from AvatarArt).
-	BaseColors = {
-		k = Color3.fromRGB(18, 14, 22),
-		s = Color3.fromRGB(240, 198, 162),
-		S = Color3.fromRGB(196, 142, 112),
-		e = Color3.fromRGB(30, 24, 40),
-		p = Color3.fromRGB(30, 28, 36),
-		P = Color3.fromRGB(18, 16, 22),
-		f = Color3.fromRGB(60, 50, 48),
-		F = Color3.fromRGB(36, 30, 30),
-		L = Color3.fromRGB(220, 228, 240),
-		l = Color3.fromRGB(150, 170, 200),
-		g = Color3.fromRGB(120, 80, 40),
-		G = Color3.fromRGB(200, 170, 60),
-	},
-	-- Outfits: Layer is an overlay from AvatarArt ("Coat", "Scarf") or nil.
-	Outfits = {
-		{ Name = "JACKET", Layer = nil },
-		{ Name = "LONG COAT", Layer = "Coat" },
-		{ Name = "WAR SCARF", Layer = "Scarf" },
-	},
+	-- Multiplied onto the silver hair art.
 	HairColors = {
-		{ Name = "CRIMSON", Main = Color3.fromRGB(150, 30, 40), Shade = Color3.fromRGB(112, 22, 32) },
-		{ Name = "INK", Main = Color3.fromRGB(40, 40, 52), Shade = Color3.fromRGB(24, 24, 34) },
-		{ Name = "ASH", Main = Color3.fromRGB(214, 214, 224), Shade = Color3.fromRGB(150, 152, 170) },
-		{ Name = "EMBER", Main = Color3.fromRGB(236, 140, 40), Shade = Color3.fromRGB(180, 90, 24) },
-		{ Name = "TIDE", Main = Color3.fromRGB(60, 96, 180), Shade = Color3.fromRGB(38, 60, 126) },
+		{ Name = "SILVER", Color = Color3.fromRGB(255, 255, 255) },
+		{ Name = "INK", Color = Color3.fromRGB(70, 70, 90) },
+		{ Name = "CRIMSON", Color = Color3.fromRGB(235, 70, 80) },
+		{ Name = "EMBER", Color = Color3.fromRGB(255, 160, 70) },
+		{ Name = "GOLD", Color = Color3.fromRGB(255, 215, 110) },
+		{ Name = "TIDE", Color = Color3.fromRGB(110, 160, 255) },
+		{ Name = "MOSS", Color = Color3.fromRGB(130, 200, 120) },
+		{ Name = "ORCHID", Color = Color3.fromRGB(205, 140, 255) },
+		{ Name = "ROSE", Color = Color3.fromRGB(255, 150, 190) },
+		{ Name = "UMBER", Color = Color3.fromRGB(150, 100, 70) },
 	},
-	OutfitColors = {
-		{ Name = "SLATE", Main = Color3.fromRGB(52, 58, 84), Shade = Color3.fromRGB(34, 38, 58) },
-		{ Name = "VOID", Main = Color3.fromRGB(30, 30, 38), Shade = Color3.fromRGB(16, 16, 22) },
-		{ Name = "BONE", Main = Color3.fromRGB(226, 220, 204), Shade = Color3.fromRGB(170, 162, 146) },
-		{ Name = "OXBLOOD", Main = Color3.fromRGB(110, 26, 36), Shade = Color3.fromRGB(74, 16, 24) },
-		{ Name = "MOSS", Main = Color3.fromRGB(58, 84, 60), Shade = Color3.fromRGB(36, 56, 40) },
+	-- Each race wears its own set. A Hollow's clothing is what it wears
+	-- once it evolves into an Arrancar.
+	Clothing = {
+		Shinigami = {
+			{ Name = "DUTY ROBE", Image = "rbxassetid://128567989103628" },
+			{ Name = "GUARD COAT", Image = "rbxassetid://105780078436771" },
+			{ Name = "WANDERER", Image = "rbxassetid://83270261384906" },
+		},
+		Hollow = {
+			{ Name = "ARRANCAR WHITE", Image = "rbxassetid://81866934206727" },
+			{ Name = "BONE CLOAK", Image = "rbxassetid://87360577966610" },
+			{ Name = "HUNTER", Image = "rbxassetid://72386229094624" },
+			{ Name = "VOID WRAP", Image = "rbxassetid://114687353680625" },
+		},
+		Quincy = {
+			{ Name = "LIGHT COAT", Image = "rbxassetid://97190218032948" },
+			{ Name = "SCOUT", Image = "rbxassetid://115237236262424" },
+			{ Name = "UNIFORM", Image = "rbxassetid://76891419873339" },
+		},
 	},
-	AccentColors = {
-		{ Name = "WHITE", Main = Color3.fromRGB(232, 232, 238), Shade = Color3.fromRGB(160, 160, 172) },
-		{ Name = "CRIMSON", Main = Color3.fromRGB(200, 40, 52), Shade = Color3.fromRGB(130, 24, 34) },
-		{ Name = "GOLD", Main = Color3.fromRGB(236, 190, 60), Shade = Color3.fromRGB(170, 126, 30) },
-		{ Name = "SPIRIT", Main = Color3.fromRGB(90, 170, 255), Shade = Color3.fromRGB(44, 100, 180) },
+	-- Parts of the canvas shown in the picker icons (pixels).
+	HairIcon = { Offset = Vector2.new(146, 0), Size = Vector2.new(240, 240) },
+	ClothIcon = { Offset = Vector2.new(16, 196), Size = Vector2.new(500, 500) },
+	-- Idle: a slow breathing bob (share of the character's height).
+	BreathTime = 1.4,
+	BreathLift = 0.008,
+	-- Attack: a quick lunge (share of the character's width).
+	LungeTime = 0.1,
+	LungeDistance = 0.12,
+	PreviewSlashEvery = 4.5, -- customization preview attacks on its own (0 = off)
+}
+
+-- Hollow beast forms a Hollow player picks from. The player fights as the
+-- beast until it evolves into an Arrancar. Image: key in Config.Images
+-- (the art faces left and is mirrored for the player's side).
+-- Bonus is applied by HollowCombat/CombatEngine:
+--   Hp, Sp: added to the maximum. SpRegen: added per turn.
+--   Power: extra damage share (0.15 = +15%). Crit: chance of x1.5 damage.
+--   Evade: chance to slip an enemy attack. Drain: share of damage dealt healed.
+Config.HollowForms = {
+	{
+		Id = "Scorpion",
+		Name = "SCORPION",
+		Tagline = "A STINGER THAT FINDS THE GAP",
+		Image = "HollowScorpion",
+		Bonus = { Crit = 0.2, Power = 0.05 },
+		BonusText = { "+20% CRIT", "+5% DAMAGE" },
+	},
+	{
+		Id = "Gorilla",
+		Name = "GORILLA",
+		Tagline = "BONE-PLATED BRUTE",
+		Image = "HollowGorilla",
+		Bonus = { Hp = 40, Power = 0.15 },
+		BonusText = { "+40 HP", "+15% DAMAGE" },
+	},
+	{
+		Id = "Serpent",
+		Name = "SERPENT",
+		Tagline = "COILS THAT DRINK SPIRIT",
+		Image = "HollowSerpent",
+		Bonus = { Sp = 20, SpRegen = 3, Drain = 0.15 },
+		BonusText = { "+20 SP, +3 SP A TURN", "HEALS 15% OF DAMAGE" },
+	},
+	{
+		Id = "Raven",
+		Name = "RAVEN",
+		Tagline = "A SHADOW ON BLACK WINGS",
+		Image = "HollowRaven",
+		Bonus = { Evade = 0.2, Crit = 0.1 },
+		BonusText = { "+20% EVADE", "+10% CRIT" },
 	},
 }
 
@@ -405,7 +494,7 @@ Config.Avatar = {
 Config.Hints = {
 	Race = "< > CHOOSE    ENTER / A  SELECT",
 	RaceSelected = "ENTER / A  CONFIRM    BACKSPACE / B  BACK",
-	Customize = "^ v OPTION    < > CHANGE    CLICK AVATAR  SLASH    BACKSPACE / B  RACE",
+	Customize = "^ v TAB    < > PICK    ENTER / A  CONFIRM    BACKSPACE / B  RACE",
 }
 
 return Config
