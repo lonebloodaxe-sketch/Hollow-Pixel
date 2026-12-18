@@ -9,8 +9,8 @@
 --   1. Title over the illustrated map       (Battle.title)
 --   2. KAZEA's opening on the rainy sky,    (Battle.fight)
 --      one CLASH button, scripted clash, white-out. Cannot be lost.
---   3. Race select: Shinigami / Hollow / Arrancar by emblem (RaceSelect.run)
---   4. Universal avatar, with Back to race  (Customize.run)
+--   3. Race select: Shinigami / Hollow / Quincy by emblem (RaceSelect.run)
+--   4. Character customization, with Back to race  (Customize.run)
 --   5. Finish: fade out, restore CoreGui, signal completion
 --
 -- SKIP (button, Tab, gamepad Y) jumps from the title or opening straight to
@@ -38,7 +38,7 @@ local Stage = require(script:WaitForChild("Stage"))
 local Battle = require(script:WaitForChild("Battle"))
 local RaceSelect = require(script:WaitForChild("RaceSelect"))
 local Customize = require(script:WaitForChild("Customize"))
-local Avatar = require(script:WaitForChild("Avatar"))
+local Character = require(script:WaitForChild("Character"))
 
 local finishedEvent = Instance.new("BindableEvent")
 finishedEvent.Name = "IntroFinished"
@@ -85,8 +85,9 @@ local function finish(selection: Customize.Result?)
 
 	local payload = nil
 	if selection and selection.action == "confirm" and selection.look then
-		local look = Avatar.sanitize(selection.look)
-		payload = { race = selection.race, look = look, appearance = Avatar.describe(look) }
+		local raceId = selection.race or "Shinigami"
+		local look = Character.sanitize(selection.look, raceId)
+		payload = { race = selection.race, look = look, appearance = Character.describe(look, raceId) }
 		-- Client-side only. Nothing here is saved.
 		player:SetAttribute("Race", selection.race)
 		player:SetAttribute("Customization", HttpService:JSONEncode(payload))
@@ -149,7 +150,7 @@ local function menus()
 	stage.flashFrame:ClearAllChildren()
 
 	local raceIndex = 1
-	local look: Avatar.Look? = nil
+	local look: Character.Look? = nil
 	while true do
 		raceIndex = RaceSelect.run(stage, raceIndex)
 		local result = Customize.run(stage, raceIndex, look)
@@ -203,545 +204,6 @@ end)
 ]]></string>
     </Properties>
     <Item class="ModuleScript" referent="1">
-      <Properties>
-        <string name="Name">Avatar</string>
-        <string name="Source"><![CDATA[--!strict
--- Hollow Pixel: the universal avatar.
--- Every race uses this same body. It is composed from layers in
--- AvatarArt (body pose, outfit overlay, hair overlay) and coloured from
--- Config.Avatar. Idle (breathing) and slash are frame animations: each
--- frame is pre-built once and shown or hidden, so swapping frames is cheap.
---
--- Rigged 3D animation is not part of this project. Config.Avatar.AnimationIds
--- and Avatar.playRigAnimation are the integration point for when it is.
-
-local Config = require(script.Parent:WaitForChild("Config"))
-local Pixel = require(script.Parent:WaitForChild("Pixel"))
-local AvatarArt = require(script.Parent:WaitForChild("AvatarArt"))
-
-local A = Config.Avatar
-
--- Looked up by name, so give them indexers.
-local Poses = AvatarArt.Poses :: { [string]: { string } }
-local HeadAnchor = AvatarArt.HeadAnchor :: { [string]: Vector2 }
-local Coat = AvatarArt.Coat :: { [string]: { At: Vector2, Rows: { string } } }
-local AnimationIds = A.AnimationIds :: { [string]: string }
-
-local Avatar = {}
-
--- Indices into AvatarArt.Hair and the Config.Avatar lists.
-export type Look = {
-	hair: number,
-	hairColor: number,
-	outfit: number,
-	outfitColor: number,
-	accent: number,
-}
-
-export type Controller = {
-	root: Frame,
-	slash: (self: Controller) -> number,
-	setTransparency: (self: Controller, t: number) -> (),
-	destroy: (self: Controller) -> (),
-}
-
-function Avatar.defaultLook(): Look
-	return { hair = 1, hairColor = 1, outfit = 1, outfitColor = 1, accent = 1 }
-end
-
--- Clamps a look read from outside (attributes, saved data) to valid indices.
-function Avatar.sanitize(raw: any): Look
-	local look = Avatar.defaultLook()
-	if type(raw) ~= "table" then
-		return look
-	end
-	local limits: { [string]: number } = {
-		hair = #AvatarArt.Hair,
-		hairColor = #A.HairColors,
-		outfit = #A.Outfits,
-		outfitColor = #A.OutfitColors,
-		accent = #A.AccentColors,
-	}
-	for key, limit in limits do
-		local v = raw[key]
-		if type(v) == "number" and v >= 1 and v <= limit and v % 1 == 0 then
-			(look :: any)[key] = v
-		end
-	end
-	return look
-end
-
-local function toGrid(rows: { string }): { { string } }
-	local grid = {}
-	for y, row in rows do
-		local line = {}
-		for x = 1, #row do
-			line[x] = string.sub(row, x, x)
-		end
-		grid[y] = line
-	end
-	return grid
-end
-
--- Draws rows onto the grid with their top-left at (ox, oy), 0-based.
-local function stamp(grid: { { string } }, rows: { string }, ox: number, oy: number)
-	local h = #grid
-	local w = #grid[1]
-	for y, row in rows do
-		local gy = oy + y
-		if gy >= 1 and gy <= h then
-			for x = 1, #row do
-				local ch = string.sub(row, x, x)
-				local gx = ox + x
-				if ch ~= "." and gx >= 1 and gx <= w then
-					grid[gy][gx] = ch
-				end
-			end
-		end
-	end
-end
-
--- The composed rows of one pose for a look.
-function Avatar.compose(pose: string, look: Look): { string }
-	local base = Poses[pose]
-	local grid = toGrid(base)
-	local head = HeadAnchor[pose]
-	local outfit = A.Outfits[look.outfit] or A.Outfits[1]
-
-	if outfit.Layer == "Coat" then
-		local coat = Coat[pose]
-		if coat then
-			stamp(grid, coat.Rows, coat.At.X, coat.At.Y)
-		end
-	elseif outfit.Layer == "Scarf" then
-		stamp(grid, AvatarArt.Scarf.Rows, head.X + AvatarArt.Scarf.Offset.X, head.Y + AvatarArt.Scarf.Offset.Y)
-	end
-
-	local hair = AvatarArt.Hair[look.hair] or AvatarArt.Hair[1]
-	stamp(grid, hair.Rows, head.X + hair.Offset.X, head.Y + hair.Offset.Y)
-
-	local out = {}
-	for y, line in grid do
-		out[y] = table.concat(line)
-	end
-	return out
-end
-
--- Idle breathing frame: the upper body sinks one pixel.
-function Avatar.breathe(rows: { string }): { string }
-	local out = table.clone(rows)
-	local last = math.min(AvatarArt.BreatheRow, #rows)
-	for y = last, 2, -1 do
-		out[y] = rows[y - 1]
-	end
-	out[1] = string.rep(".", #rows[1])
-	return out
-end
-
--- Colour table for a look. overrides replaces individual keys (used for
--- the combat release glow).
-function Avatar.colors(look: Look, overrides: { [string]: Color3 }?): { [string]: Color3 }
-	local colors: { [string]: Color3 } = table.clone(A.BaseColors :: any)
-	local hair = A.HairColors[look.hairColor] or A.HairColors[1]
-	local outfit = A.OutfitColors[look.outfitColor] or A.OutfitColors[1]
-	local accent = A.AccentColors[look.accent] or A.AccentColors[1]
-	colors.h, colors.H = hair.Main, hair.Shade
-	colors.c, colors.C = outfit.Main, outfit.Shade
-	colors.a, colors.b = accent.Main, accent.Shade
-	if overrides then
-		for k, v in overrides do
-			colors[k] = v
-		end
-	end
-	return colors
-end
-
--- Plain-data description of a look (for the IntroFinished payload).
-function Avatar.describe(look: Look): { [string]: any }
-	local function hex(c: Color3): string
-		return "#" .. c:ToHex():upper()
-	end
-	return {
-		hair = AvatarArt.Hair[look.hair].Name,
-		outfit = A.Outfits[look.outfit].Name,
-		hairColor = hex(A.HairColors[look.hairColor].Main),
-		outfitColor = hex(A.OutfitColors[look.outfitColor].Main),
-		accentColor = hex(A.AccentColors[look.accent].Main),
-	}
-end
-
--- Builds an animated avatar. The returned root keeps the sprite's aspect
--- ratio; size it by height with Stage.place. It idles until destroyed.
-function Avatar.new(look: Look, overrides: { [string]: Color3 }?): Controller
-	local colors = Avatar.colors(look, overrides)
-	local idleRows = Avatar.compose("Idle", look)
-	local w, h = #idleRows[1], #idleRows
-
-	local root = Instance.new("Frame")
-	root.Name = "Avatar"
-	root.BackgroundTransparency = 1
-	root.BorderSizePixel = 0
-	local aspect = Instance.new("UIAspectRatioConstraint")
-	aspect.AspectRatio = w / h
-	aspect.Parent = root
-
-	local frames: { [string]: Frame } = {}
-	local function addFrame(name: string, rows: { string })
-		local sprite = Pixel.sprite(rows, colors, root)
-		sprite.Name = name
-		sprite.Size = UDim2.fromScale(1, 1)
-		sprite.Visible = false
-		frames[name] = sprite
-	end
-	addFrame("Idle", idleRows)
-	addFrame("Breathe", Avatar.breathe(idleRows))
-	for _, step in A.Slash do
-		if not frames[step.Pose] then
-			addFrame(step.Pose, Avatar.compose(step.Pose, look))
-		end
-	end
-
-	local current = "Idle"
-	frames.Idle.Visible = true
-	local function show(name: string)
-		if frames[current] then
-			frames[current].Visible = false
-		end
-		current = name
-		frames[name].Visible = true
-	end
-
-	local alive = true
-	local slashing = false
-
-	task.spawn(function()
-		local breathe = false
-		while alive do
-			task.wait(A.IdleFrameTime)
-			if not alive then
-				break
-			end
-			if not slashing then
-				breathe = not breathe
-				show(if breathe then "Breathe" else "Idle")
-			end
-		end
-	end)
-
-	local controller = {} :: any
-	controller.root = root
-
-	-- Plays the slash (does not yield). Returns its length in seconds.
-	function controller.slash(_self: Controller): number
-		local total = 0
-		for _, step in A.Slash do
-			total += step.Time
-		end
-		if slashing or not alive then
-			return total
-		end
-		slashing = true
-		task.spawn(function()
-			for _, step in A.Slash do
-				if not alive then
-					return
-				end
-				show(step.Pose)
-				task.wait(step.Time)
-			end
-			if alive then
-				show("Idle")
-			end
-			slashing = false
-		end)
-		return total
-	end
-
-	function controller.setTransparency(_self: Controller, t: number)
-		for _, sprite in frames do
-			Pixel.setSpriteTransparency(sprite, t)
-		end
-	end
-
-	function controller.destroy(_self: Controller)
-		alive = false
-		root:Destroy()
-	end
-
-	root.Destroying:Connect(function()
-		alive = false
-	end)
-
-	return controller :: Controller
-end
-
--- INTEGRATION POINT: plays Config.Avatar.AnimationIds[name] on a rigged
--- character's Animator. Does nothing (returns nil) while no id is set or
--- no animator is given, which is the case everywhere in this project.
-function Avatar.playRigAnimation(animator: Animator?, name: string): AnimationTrack?
-	local id = AnimationIds[name]
-	if not animator or not id or id == "" then
-		return nil
-	end
-	local animation = Instance.new("Animation")
-	animation.AnimationId = id
-	local track = animator:LoadAnimation(animation)
-	track:Play()
-	return track
-end
-
-return Avatar
-]]></string>
-      </Properties>
-    </Item>
-    <Item class="ModuleScript" referent="2">
-      <Properties>
-        <string name="Name">AvatarArt</string>
-        <string name="Source"><![CDATA[--!strict
--- Hollow Pixel: pixel art for the universal avatar (generated data; edit
--- freely, every row of a pose must keep the same width).
---
--- One body is shared by every race. It is built from layers:
---   body pose  (Poses)   outline, skin, top, belt, trousers, boots, blade
---   outfit     (Coat / Scarf overlays, or none)
---   hair       (Hair styles, placed from the pose's head anchor)
--- Colour keys (see Avatar.luau for which ones the player can change):
---   k outline  s skin  S skin shade  e eyes
---   c outfit   C outfit shade   a accent (sash/scarf)  b accent shade (belt)
---   p trousers P trousers shade  f boots  F boots shade
---   L blade    l blade shade     g hilt    G guard
---   h hair     H hair shade
--- "." is transparent.
-
-local AvatarArt = {}
-
-AvatarArt.Poses = {
-	Idle = {
-		"..............................",
-		"..............................",
-		"...........kkkkkk.............",
-		"..........kssssssk............",
-		".........kssssssssk...........",
-		".........kssssssssk...........",
-		".........kSsssessek...........",
-		".........kSsssessek...........",
-		".........kSSsssssssk..........",
-		"..........kSSssssk............",
-		"...........kkSSskk............",
-		"............kSSk..............",
-		".........kkkcaacckkk..........",
-		"........kccccaaccccck.........",
-		".......kcCcccaacccCcck........",
-		".......kcCccccaaccCccck.......",
-		".......kcCkccccaacCkccck......",
-		"......kcCk.kccccaakk.kcck.....",
-		"......kSk..kbbbbbbbk..kSSk....",
-		"......kSSk.kbbbbbbbk..kSSkk...",
-		".......kk.kppppPpppk...kkgGk..",
-		"..........kpppPPpppk....kGLk..",
-		"..........kppPkkPppk.....kLlk.",
-		".........kpppPk.kPppk.....kLlk",
-		".........kppPk..kPppk......kLk",
-		".........kppPk...kPppk......kk",
-		"........kpppk....kPppk........",
-		"........kppPk.....kPpk........",
-		"........kpPk......kPppk.......",
-		"........kppk......kPppk.......",
-		".......kffFk.......kfffk......",
-		"......kfffFk.......kffffk.....",
-		"......kffffFk......kfffffk....",
-		"......kkkkkkk......kkkkkkk....",
-	},
-	Windup = {
-		"..............................",
-		"...................kk.........",
-		"..........kkkkkk..kLLk........",
-		".........kssssssk.kLlk........",
-		"........kssssssssk.kLlk.......",
-		"........kssssssssk..kLlk......",
-		"........kSsssessek...kLlk.....",
-		"........kSsssessek....kLlk....",
-		"........kSSsssssssk....kLk....",
-		".........kSSssssk.....kGGk....",
-		"..........kkSSskk...kkkgk.....",
-		"...........kSSk....kSSkk......",
-		"........kkkcaacckkkSSk........",
-		".......kccccaacccccck.........",
-		"......kcCcccaacccCcck.........",
-		"......kcCccccaaccCcck.........",
-		"......kcCkccccaacCcck.........",
-		".....kcCk.kccccaakkk..........",
-		".....kSk..kbbbbbbbk...........",
-		".....kSSk.kbbbbbbbk...........",
-		"......kk.kppppPpppk...........",
-		".........kpppPPpppk...........",
-		".........kppPkkPppk...........",
-		"........kpppPk.kPppk..........",
-		".......kpppPk...kPppk.........",
-		".......kppPk.....kPppk........",
-		"......kpppk.......kPppk.......",
-		"......kppPk........kPpk.......",
-		".....kpPPk.........kPppk......",
-		".....kppk..........kPppk......",
-		"....kffFk...........kfffk.....",
-		"...kfffFk...........kffffk....",
-		"...kffffFk..........kfffffk...",
-		"...kkkkkkk..........kkkkkkk...",
-	},
-	Strike = {
-		"..............................",
-		"..............................",
-		"............kkkkkk............",
-		"...........kssssssk...........",
-		"..........kssssssssk..........",
-		"..........kssssssssk..........",
-		"..........kSsssessek..........",
-		"..........kSsssessek..........",
-		"..........kSSsssssssk.........",
-		"...........kSSssssk...........",
-		"............kkSSskk...........",
-		".............kSSk.............",
-		"..........kkkcaacckkkkk.......",
-		".........kccccaacccccSSkkkkkkk",
-		"........kcCcccaacccckSSkgGLLLl",
-		".......kcCccccaaccCck.kkkkkkkk",
-		".......kcCkccccaacCck.........",
-		"......kcCk.kccccaakk..........",
-		"......kSk..kbbbbbbbk..........",
-		"......kSSk.kbbbbbbbk..........",
-		".......kk.kppppPpppk..........",
-		"..........kpppPPppppk.........",
-		".........kppPkk.kPpppk........",
-		"........kpppPk...kPpppk.......",
-		".......kpppPk.....kPpppk......",
-		"......kpppPk.......kPpppk.....",
-		".....kpppk..........kPppk.....",
-		".....kppPk...........kPpk.....",
-		"....kpPPk............kPppk....",
-		"....kppk.............kPppk....",
-		"...kffFk..............kfffk...",
-		"..kfffFk..............kffffk..",
-		"..kffffFk.............kfffffk.",
-		"..kkkkkkk.............kkkkkkk.",
-	},
-}
-
--- Top-left of the head outline in each pose (0-based column, row).
-AvatarArt.HeadAnchor = {
-	Idle = Vector2.new(11, 2),
-	Windup = Vector2.new(10, 2),
-	Strike = Vector2.new(12, 2),
-}
-
--- Last row (1-based) that moves on the idle breathing frame.
-AvatarArt.BreatheRow = 19
-
--- Hair styles: offset from the head anchor, then the rows.
-AvatarArt.Hair = {
-	{ Name = "SPIKED", Offset = Vector2.new(-3, -2), Rows = {
-		"....k.kk.k....",
-		"...khkhhkhk...",
-		"..khhhhhhhhk..",
-		".khhHhhhhhhhk.",
-		"khhHhhhhhhhhhk",
-		".kHhhhhhhhhhkk",
-		".kHhk.........",
-		"..kHk.........",
-		"...k..........",
-	} },
-	{ Name = "SWEPT", Offset = Vector2.new(-3, -1), Rows = {
-		"...kkkkkkk.....",
-		"..khhhhhhhkk...",
-		".khhHhhhhhhhk..",
-		"khhHhhhhhhhhhk.",
-		"khHhhhhhhhhk...",
-		"kHhhk..........",
-		"kHhk...........",
-		"kHhk...........",
-		"kHk............",
-		".k.............",
-	} },
-	{ Name = "TIED", Offset = Vector2.new(-3, -2), Rows = {
-		"...............",
-		"...kkkkkkkk....",
-		"..khhhhhhhhk...",
-		".khHhhhhhhhhk..",
-		"kkhHhhhhhhhhhk.",
-		"khkHhhhhhhhhk..",
-		"khkHhk.........",
-		"kHk.kk.........",
-		"kHhk...........",
-		".kHhk..........",
-		"..kHk..........",
-		"...k...........",
-	} },
-	{ Name = "SHORT", Offset = Vector2.new(-2, -1), Rows = {
-		"..kkkkkkk....",
-		".khhhhhhhk...",
-		"khHhhhhhhhk..",
-		"kHhhhhhhhhhk.",
-		"kHhkhhhkhkk..",
-		".kk.kk.k.....",
-	} },
-}
-
--- Outfit overlays. Scarf: offset from the head anchor. Coat: per pose,
--- placed at the given top-left (0-based) of the pose grid.
-AvatarArt.Scarf = { Offset = Vector2.new(-1, 9), Rows = {
-		"..kkkkkkk....",
-		".kaaaaaaak...",
-		"kaabaaaaaak..",
-		".kkkkaabkk...",
-		"....kabk.....",
-		"....kbak.....",
-		"....kabk.....",
-		".....kk......",
-	} }
-
-AvatarArt.Coat = {
-	Idle = { At = Vector2.new(0, 20), Rows = {
-			"......kCccccccccccccccck......",
-			".........kCcccccccccccck......",
-			".........kCcccccccccccck......",
-			"........kCccck.kccccck........",
-			".......kCccck..kcccccck.......",
-			".......kCccck...kcccccck......",
-			"......kCccck....kcccccck......",
-			"......kCccck.....kccccck......",
-			"......kaaak......kaaaaak......",
-			"......kkkkk.......kkkkkk......",
-		} },
-	Windup = { At = Vector2.new(0, 20), Rows = {
-			".....kCcccccccccccck..........",
-			"........kCccccccccck..........",
-			"........kCccccccccck..........",
-			".......kCccck.kccccck.........",
-			".....kCcccck..kccccccck.......",
-			".....kCcccck...kccccccck......",
-			"....kCcccck....kcccccccck.....",
-			"....kCcccck.....kccccccck.....",
-			"...kaaaaak......kaaaaaaaak....",
-			"...kkkkkkk.......kkkkkkkkk....",
-		} },
-	Strike = { At = Vector2.new(0, 20), Rows = {
-			"......kCcccccccccccck.........",
-			".........kCcccccccccck........",
-			"........kCcccccccccccck.......",
-			".......kCcccck.kccccccck......",
-			".....kCccccck..kccccccccck....",
-			"....kCcccccck...kccccccccck...",
-			"...kCcccccck....kccccccccck...",
-			"...kCcccccck.....kcccccccck...",
-			"..kaaaaaaak......kaaaaaaaaak..",
-			"..kkkkkkkkk.......kkkkkkkkkk..",
-		} },
-}
-
-return AvatarArt
-]]></string>
-      </Properties>
-    </Item>
-    <Item class="ModuleScript" referent="3">
       <Properties>
         <string name="Name">Battle</string>
         <string name="Source"><![CDATA[-- Hollow Pixel: title card and the Kazea opening.
@@ -1417,7 +879,230 @@ return Battle
 ]]></string>
       </Properties>
     </Item>
-    <Item class="ModuleScript" referent="4">
+    <Item class="ModuleScript" referent="2">
+      <Properties>
+        <string name="Name">Character</string>
+        <string name="Source"><![CDATA[--!strict
+-- Hollow Pixel: the player character.
+-- Illustrated layers stacked in one frame: body, the race's clothing, then
+-- hair tinted with ImageColor3 (the hair art is light silver). Every layer
+-- is the same canvas (Config.Character.CanvasSize) so they line up exactly.
+-- A Hollow player also picks a beast form (Config.HollowForms); it fights
+-- as that beast until it evolves into an Arrancar.
+-- Animation is code-driven: a slow breathing bob and a quick lunge.
+
+local TweenService = game:GetService("TweenService")
+
+local Config = require(script.Parent:WaitForChild("Config"))
+local Stage = require(script.Parent:WaitForChild("Stage"))
+
+local C = Config.Character
+
+local Character = {}
+
+export type Look = {
+	hair: number,
+	hairColor: number,
+	outfit: number, -- index into Config.Character.Clothing[race]
+	form: number, -- index into Config.HollowForms (Hollow only)
+}
+
+export type Controller = {
+	root: Frame,
+	slash: (self: Controller) -> (),
+	setGlow: (self: Controller, color: Color3?) -> (),
+	destroy: (self: Controller) -> (),
+}
+
+function Character.defaultLook(): Look
+	return { hair = 1, hairColor = 1, outfit = 1, form = 1 }
+end
+
+function Character.outfits(raceId: string): { any }
+	return (C.Clothing :: any)[raceId] or C.Clothing.Shinigami
+end
+
+-- Turns untrusted data (an attribute, a remote payload) into a valid look.
+function Character.sanitize(raw: any, raceId: string): Look
+	local look = Character.defaultLook()
+	if type(raw) ~= "table" then
+		return look
+	end
+	local function pick(value: any, count: number): number?
+		if type(value) == "number" and value == math.floor(value) and value >= 1 and value <= count then
+			return value
+		end
+		return nil
+	end
+	look.hair = pick(raw.hair, #C.Hair) or 1
+	look.hairColor = pick(raw.hairColor, #C.HairColors) or 1
+	look.outfit = pick(raw.outfit, #Character.outfits(raceId)) or 1
+	look.form = pick(raw.form, #Config.HollowForms) or 1
+	return look
+end
+
+-- Readable names for the selection (what the server hook receives).
+function Character.describe(look: Look, raceId: string): { [string]: string }
+	local out = {
+		Hair = C.Hair[look.hair].Name,
+		HairColor = C.HairColors[look.hairColor].Name,
+		Outfit = Character.outfits(raceId)[look.outfit].Name,
+	}
+	if raceId == "Hollow" then
+		out.HollowForm = Config.HollowForms[look.form].Id
+	end
+	return out
+end
+
+local function layer(parent: Instance, image: string, z: number, name: string): ImageLabel
+	local img = Instance.new("ImageLabel")
+	img.Name = name
+	img.BackgroundTransparency = 1
+	img.Size = UDim2.fromScale(1, 1)
+	img.Image = image
+	img.ScaleType = Enum.ScaleType.Stretch
+	img.ZIndex = z
+	img.Parent = parent
+	return img
+end
+
+-- A soft ring of light behind the figure (release / evolve state).
+local function makeGlow(parent: Instance): { Frame }
+	local discs = {}
+	for i, t in { 0.86, 0.76, 0.66 } do
+		local d = Instance.new("Frame")
+		d.Name = "Glow"
+		d.AnchorPoint = Vector2.new(0.5, 0.5)
+		d.Position = UDim2.fromScale(0.5, 0.52)
+		local s = 1.25 - (i - 1) * 0.25
+		d.Size = UDim2.fromScale(s, s * 0.62)
+		d.BackgroundTransparency = t
+		d.BorderSizePixel = 0
+		d.Visible = false
+		d.ZIndex = 0
+		d.Parent = parent
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0.5, 0)
+		corner.Parent = d
+		discs[i] = d
+	end
+	return discs
+end
+
+-- Wraps a rig frame (the moving part) in a root (the placed part) with
+-- breathing, lunge and glow.
+local function controller(root: Frame, rig: Frame, facing: number): Controller
+	local glow = makeGlow(root)
+	local breath = TweenService:Create(
+		rig,
+		TweenInfo.new(C.BreathTime, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ Position = UDim2.fromScale(0, -C.BreathLift) }
+	)
+	breath:Play()
+
+	local self = {} :: any
+	self.root = root
+
+	function self.slash(_: Controller)
+		local out = TweenService:Create(rig, TweenInfo.new(C.LungeTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Position = UDim2.fromScale(C.LungeDistance * facing, 0),
+		})
+		breath:Pause()
+		out:Play()
+		task.delay(C.LungeTime + 0.08, function()
+			if rig.Parent then
+				local back = TweenService:Create(rig, TweenInfo.new(C.LungeTime * 2), { Position = UDim2.fromScale(0, 0) })
+				back:Play()
+				back.Completed:Wait()
+				if rig.Parent then
+					breath:Play()
+				end
+			end
+		end)
+	end
+
+	function self.setGlow(_: Controller, color: Color3?)
+		for _, d in glow do
+			d.Visible = color ~= nil
+			if color then
+				d.BackgroundColor3 = color
+			end
+		end
+	end
+
+	function self.destroy(_: Controller)
+		breath:Cancel()
+		root:Destroy()
+	end
+
+	return self :: Controller
+end
+
+local function shell(aspect: number): (Frame, Frame)
+	local root = Instance.new("Frame")
+	root.Name = "Character"
+	root.BackgroundTransparency = 1
+	local ratio = Instance.new("UIAspectRatioConstraint")
+	ratio.AspectRatio = aspect
+	ratio.Parent = root
+	local rig = Instance.new("Frame")
+	rig.Name = "Rig"
+	rig.BackgroundTransparency = 1
+	rig.Size = UDim2.fromScale(1, 1)
+	rig.ZIndex = 1
+	rig.Parent = root
+	return root, rig
+end
+
+-- The humanoid figure. outfitImage overrides the clothing layer.
+function Character.new(look: Look, raceId: string, outfitImage: string?): Controller
+	local root, rig = shell(C.CanvasSize.X / C.CanvasSize.Y)
+	layer(rig, C.Body, 1, "Body")
+	local outfit = Character.outfits(raceId)[look.outfit] or Character.outfits(raceId)[1]
+	layer(rig, outfitImage or outfit.Image, 2, "Clothing")
+	local hair = layer(rig, C.Hair[look.hair].Image, 3, "Hair")
+	hair.ImageColor3 = C.HairColors[look.hairColor].Color
+	return controller(root, rig, 1)
+end
+
+-- A Hollow beast (Config.HollowForms index, or any Config.Images key via
+-- imageKey). face: "right" for the player's side, "left" for enemies.
+function Character.beast(imageKey: string, face: string): Controller
+	local root, rig = shell(1)
+	local img = Stage.character(imageKey, { face = face })
+	img.Size = UDim2.fromScale(1, 1)
+	img.ZIndex = 1
+	img.Parent = rig
+	return controller(root, rig, if face == "left" then -1 else 1)
+end
+
+function Character.form(look: Look): any
+	return Config.HollowForms[look.form] or Config.HollowForms[1]
+end
+
+-- One picker icon: part of the full figure seen through an image rect.
+function Character.icon(parent: Instance, images: { { image: string, color: Color3? } }, rect: { Offset: Vector2, Size: Vector2 }, z: number): Frame
+	local frame = Instance.new("Frame")
+	frame.BackgroundTransparency = 1
+	frame.Size = UDim2.fromScale(1, 1)
+	frame.ZIndex = z
+	frame.Parent = parent
+	for i, entry in images do
+		local img = layer(frame, entry.image, z + i, "Layer")
+		img.ImageRectOffset = rect.Offset
+		img.ImageRectSize = rect.Size
+		if entry.color then
+			img.ImageColor3 = entry.color
+		end
+	end
+	return frame
+end
+
+return Character
+]]></string>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="3">
       <Properties>
         <string name="Name">Config</string>
         <string name="Source"><![CDATA[--!strict
@@ -1474,7 +1159,7 @@ Config.Images = {
 	-- Race emblems (transparent). Race select shows these, never characters.
 	EmblemShinigami = "rbxassetid://106245672114441",
 	EmblemHollow = "rbxassetid://112334077371512",
-	EmblemArrancar = "rbxassetid://100403816722129",
+	EmblemQuincy = "rbxassetid://80289621523510",
 	-- Attack effects (transparent images), animated in code.
 	FxSlash = "rbxassetid://96412240681429", -- sword arc
 	FxCrescent = "rbxassetid://112263087863570", -- flying crimson crescent wave
@@ -1482,6 +1167,29 @@ Config.Images = {
 	FxPaleBlade = "rbxassetid://114700665168850", -- the Sovereign's pale-light blast
 	FxClaw = "rbxassetid://139098068170686", -- hollow claw marks
 	FxImpact = "rbxassetid://98445262712517", -- hit burst
+	-- Hollows (transparent, 1024 x 1024, facing left). The first four are
+	-- the beast forms a Hollow player can pick; all of them appear as enemies.
+	HollowScorpion = "rbxassetid://132197941119020",
+	HollowGorilla = "rbxassetid://108719448318160",
+	HollowSerpent = "rbxassetid://120578266803294",
+	HollowRaven = "rbxassetid://97395954167641",
+	HollowMantis = "rbxassetid://108913264074342",
+	HollowSpider = "rbxassetid://138724893630916",
+	HollowWolf = "rbxassetid://116602121513766",
+	HollowBoar = "rbxassetid://97335765683231",
+	-- Not drawn yet (enemies without art are left out of the rotation).
+	HollowCrab = "",
+	HollowCentipede = "",
+	HollowOwl = "",
+	HollowShark = "",
+	HollowToad = "",
+	HollowMoth = "",
+	HollowHyena = "",
+	HollowBull = "",
+	HollowJelly = "",
+	HollowLizard = "",
+	HollowGolem = "",
+	HollowBat = "",
 }
 
 -- Pixel size of each uploaded image (for aspect ratio and mirroring).
@@ -1491,7 +1199,7 @@ Config.ImageSizes = {
 	SkyRain = Vector2.new(1376, 768),
 	EmblemShinigami = Vector2.new(1254, 1254),
 	EmblemHollow = Vector2.new(1254, 1254),
-	EmblemArrancar = Vector2.new(1254, 1254),
+	EmblemQuincy = Vector2.new(1254, 1254),
 	FxSlash = Vector2.new(1672, 941),
 	FxCrescent = Vector2.new(1536, 1024),
 	FxArrow = Vector2.new(1672, 941),
@@ -1511,6 +1219,26 @@ Config.ImageFacing = {
 	Reaper = "right",
 	ReaperReleased = "right",
 	Sovereign = "left",
+	HollowScorpion = "left",
+	HollowGorilla = "left",
+	HollowSerpent = "left",
+	HollowRaven = "left",
+	HollowMantis = "left",
+	HollowSpider = "left",
+	HollowWolf = "left",
+	HollowBoar = "left",
+	HollowCrab = "left",
+	HollowCentipede = "left",
+	HollowOwl = "left",
+	HollowShark = "left",
+	HollowToad = "left",
+	HollowMoth = "left",
+	HollowHyena = "left",
+	HollowBull = "left",
+	HollowJelly = "left",
+	HollowLizard = "left",
+	HollowGolem = "left",
+	HollowBat = "left",
 }
 
 -- Optional server hook. If a RemoteEvent with this name exists in
@@ -1731,6 +1459,8 @@ Config.Clash = {
 -- only the emblem image, light, fog and particles: no characters.
 -- Emblem: key in Config.Images. Accent: the colour the screen lights with.
 -- Backdrop: the environment drawn behind the race (RaceSelect.backdrop).
+-- Evolution: a Hollow is not a separate race from an Arrancar; it becomes
+-- one when it evolves in battle (see HollowCombat).
 Config.Races = {
 	{
 		Id = "Shinigami",
@@ -1745,81 +1475,125 @@ Config.Races = {
 		Id = "Hollow",
 		Name = "HOLLOW",
 		Tagline = "HUNGER BEHIND A WHITE MASK",
-		Lines = { "FERAL CLAWS, LIFE DRAIN", "EVOLVES IN BATTLE" },
+		Lines = { "CHOOSE A BEAST FORM", "EVOLVES INTO ARRANCAR" },
 		Emblem = "EmblemHollow",
 		Accent = P.Crimson,
 		Backdrop = "Desert",
+		Evolution = "ARRANCAR",
 	},
 	{
-		Id = "Arrancar",
-		Name = "ARRANCAR",
-		Tagline = "A HOLLOW THAT BROKE ITS MASK",
-		Lines = { "PIERCING VOID LANCE", "AWAKENED SEALED BLADE" },
-		Emblem = "EmblemArrancar",
-		Accent = Color3.fromRGB(196, 232, 110),
-		Backdrop = "Palace",
+		Id = "Quincy",
+		Name = "QUINCY",
+		Tagline = "ARCHER OF GATHERED LIGHT",
+		Lines = { "PIERCING LIGHT ARROWS", "ASCENDED FORM" },
+		Emblem = "EmblemQuincy",
+		Accent = Color3.fromRGB(190, 220, 255),
+		Backdrop = "Spire",
 	},
 }
 
--- The universal avatar: one body for every race, built in layers (body,
--- outfit, hair) from AvatarArt.luau. Race never changes it; the race only
--- themes the screen around it.
-Config.Avatar = {
-	IdleFrameTime = 0.55, -- seconds per breathing frame
-	-- The slash: poses from AvatarArt.Poses with how long each is held.
-	Slash = {
-		{ Pose = "Windup", Time = 0.14 },
-		{ Pose = "Strike", Time = 0.28 },
+-- The player character: illustrated layers stacked in one frame. Every
+-- layer is the same 532 x 1024 transparent canvas (body, then clothing,
+-- then hair), so they line up exactly. Hair art is light silver so
+-- ImageColor3 can tint it to any hair colour.
+Config.Character = {
+	CanvasSize = Vector2.new(532, 1024),
+	Body = "rbxassetid://120029887060931",
+	Hair = {
+		{ Name = "SPIKED", Image = "rbxassetid://83777436424937" },
+		{ Name = "WILD", Image = "rbxassetid://131590175137966" },
+		{ Name = "CROP", Image = "rbxassetid://113838925797741" },
+		{ Name = "CURTAIN", Image = "rbxassetid://70400320494356" },
+		{ Name = "LONG", Image = "rbxassetid://88467777008833" },
+		{ Name = "PONYTAIL", Image = "rbxassetid://112152726445191" },
+		{ Name = "SLICKED", Image = "rbxassetid://75236166683232" },
+		{ Name = "UNDERCUT", Image = "rbxassetid://118466223635371" },
+		{ Name = "WOLF CUT", Image = "rbxassetid://90906329411002" },
 	},
-	PreviewSlashEvery = 4.5, -- customization preview slashes on its own (0 = off)
-	-- INTEGRATION POINT for rigged 3D animation. The avatar here is a 2D
-	-- pixel sprite animated by frame swaps, so nothing loads these. When a
-	-- rigged character exists, put its Animation asset ids here and call
-	-- Avatar.playRigAnimation(animator, "Idle" / "Slash").
-	AnimationIds = {
-		Idle = "",
-		Slash = "",
-	},
-	-- Fixed colours (keys from AvatarArt).
-	BaseColors = {
-		k = Color3.fromRGB(18, 14, 22),
-		s = Color3.fromRGB(240, 198, 162),
-		S = Color3.fromRGB(196, 142, 112),
-		e = Color3.fromRGB(30, 24, 40),
-		p = Color3.fromRGB(30, 28, 36),
-		P = Color3.fromRGB(18, 16, 22),
-		f = Color3.fromRGB(60, 50, 48),
-		F = Color3.fromRGB(36, 30, 30),
-		L = Color3.fromRGB(220, 228, 240),
-		l = Color3.fromRGB(150, 170, 200),
-		g = Color3.fromRGB(120, 80, 40),
-		G = Color3.fromRGB(200, 170, 60),
-	},
-	-- Outfits: Layer is an overlay from AvatarArt ("Coat", "Scarf") or nil.
-	Outfits = {
-		{ Name = "JACKET", Layer = nil },
-		{ Name = "LONG COAT", Layer = "Coat" },
-		{ Name = "WAR SCARF", Layer = "Scarf" },
-	},
+	-- Multiplied onto the silver hair art.
 	HairColors = {
-		{ Name = "CRIMSON", Main = Color3.fromRGB(150, 30, 40), Shade = Color3.fromRGB(112, 22, 32) },
-		{ Name = "INK", Main = Color3.fromRGB(40, 40, 52), Shade = Color3.fromRGB(24, 24, 34) },
-		{ Name = "ASH", Main = Color3.fromRGB(214, 214, 224), Shade = Color3.fromRGB(150, 152, 170) },
-		{ Name = "EMBER", Main = Color3.fromRGB(236, 140, 40), Shade = Color3.fromRGB(180, 90, 24) },
-		{ Name = "TIDE", Main = Color3.fromRGB(60, 96, 180), Shade = Color3.fromRGB(38, 60, 126) },
+		{ Name = "SILVER", Color = Color3.fromRGB(255, 255, 255) },
+		{ Name = "INK", Color = Color3.fromRGB(70, 70, 90) },
+		{ Name = "CRIMSON", Color = Color3.fromRGB(235, 70, 80) },
+		{ Name = "EMBER", Color = Color3.fromRGB(255, 160, 70) },
+		{ Name = "GOLD", Color = Color3.fromRGB(255, 215, 110) },
+		{ Name = "TIDE", Color = Color3.fromRGB(110, 160, 255) },
+		{ Name = "MOSS", Color = Color3.fromRGB(130, 200, 120) },
+		{ Name = "ORCHID", Color = Color3.fromRGB(205, 140, 255) },
+		{ Name = "ROSE", Color = Color3.fromRGB(255, 150, 190) },
+		{ Name = "UMBER", Color = Color3.fromRGB(150, 100, 70) },
 	},
-	OutfitColors = {
-		{ Name = "SLATE", Main = Color3.fromRGB(52, 58, 84), Shade = Color3.fromRGB(34, 38, 58) },
-		{ Name = "VOID", Main = Color3.fromRGB(30, 30, 38), Shade = Color3.fromRGB(16, 16, 22) },
-		{ Name = "BONE", Main = Color3.fromRGB(226, 220, 204), Shade = Color3.fromRGB(170, 162, 146) },
-		{ Name = "OXBLOOD", Main = Color3.fromRGB(110, 26, 36), Shade = Color3.fromRGB(74, 16, 24) },
-		{ Name = "MOSS", Main = Color3.fromRGB(58, 84, 60), Shade = Color3.fromRGB(36, 56, 40) },
+	-- Each race wears its own set. A Hollow's clothing is what it wears
+	-- once it evolves into an Arrancar.
+	Clothing = {
+		Shinigami = {
+			{ Name = "DUTY ROBE", Image = "rbxassetid://128567989103628" },
+			{ Name = "GUARD COAT", Image = "rbxassetid://105780078436771" },
+			{ Name = "WANDERER", Image = "rbxassetid://83270261384906" },
+		},
+		Hollow = {
+			{ Name = "ARRANCAR WHITE", Image = "rbxassetid://81866934206727" },
+			{ Name = "BONE CLOAK", Image = "rbxassetid://87360577966610" },
+			{ Name = "HUNTER", Image = "rbxassetid://72386229094624" },
+			{ Name = "VOID WRAP", Image = "rbxassetid://114687353680625" },
+		},
+		Quincy = {
+			{ Name = "LIGHT COAT", Image = "rbxassetid://97190218032948" },
+			{ Name = "SCOUT", Image = "rbxassetid://115237236262424" },
+			{ Name = "UNIFORM", Image = "rbxassetid://76891419873339" },
+		},
 	},
-	AccentColors = {
-		{ Name = "WHITE", Main = Color3.fromRGB(232, 232, 238), Shade = Color3.fromRGB(160, 160, 172) },
-		{ Name = "CRIMSON", Main = Color3.fromRGB(200, 40, 52), Shade = Color3.fromRGB(130, 24, 34) },
-		{ Name = "GOLD", Main = Color3.fromRGB(236, 190, 60), Shade = Color3.fromRGB(170, 126, 30) },
-		{ Name = "SPIRIT", Main = Color3.fromRGB(90, 170, 255), Shade = Color3.fromRGB(44, 100, 180) },
+	-- Parts of the canvas shown in the picker icons (pixels).
+	HairIcon = { Offset = Vector2.new(146, 0), Size = Vector2.new(240, 240) },
+	ClothIcon = { Offset = Vector2.new(16, 196), Size = Vector2.new(500, 500) },
+	-- Idle: a slow breathing bob (share of the character's height).
+	BreathTime = 1.4,
+	BreathLift = 0.008,
+	-- Attack: a quick lunge (share of the character's width).
+	LungeTime = 0.1,
+	LungeDistance = 0.12,
+	PreviewSlashEvery = 4.5, -- customization preview attacks on its own (0 = off)
+}
+
+-- Hollow beast forms a Hollow player picks from. The player fights as the
+-- beast until it evolves into an Arrancar. Image: key in Config.Images
+-- (the art faces left and is mirrored for the player's side).
+-- Bonus is applied by HollowCombat/CombatEngine:
+--   Hp, Sp: added to the maximum. SpRegen: added per turn.
+--   Power: extra damage share (0.15 = +15%). Crit: chance of x1.5 damage.
+--   Evade: chance to slip an enemy attack. Drain: share of damage dealt healed.
+Config.HollowForms = {
+	{
+		Id = "Scorpion",
+		Name = "SCORPION",
+		Tagline = "A STINGER THAT FINDS THE GAP",
+		Image = "HollowScorpion",
+		Bonus = { Crit = 0.2, Power = 0.05 },
+		BonusText = { "+20% CRIT", "+5% DAMAGE" },
+	},
+	{
+		Id = "Gorilla",
+		Name = "GORILLA",
+		Tagline = "BONE-PLATED BRUTE",
+		Image = "HollowGorilla",
+		Bonus = { Hp = 40, Power = 0.15 },
+		BonusText = { "+40 HP", "+15% DAMAGE" },
+	},
+	{
+		Id = "Serpent",
+		Name = "SERPENT",
+		Tagline = "COILS THAT DRINK SPIRIT",
+		Image = "HollowSerpent",
+		Bonus = { Sp = 20, SpRegen = 3, Drain = 0.15 },
+		BonusText = { "+20 SP, +3 SP A TURN", "HEALS 15% OF DAMAGE" },
+	},
+	{
+		Id = "Raven",
+		Name = "RAVEN",
+		Tagline = "A SHADOW ON BLACK WINGS",
+		Image = "HollowRaven",
+		Bonus = { Evade = 0.2, Crit = 0.1 },
+		BonusText = { "+20% EVADE", "+10% CRIT" },
 	},
 }
 
@@ -1827,22 +1601,23 @@ Config.Avatar = {
 Config.Hints = {
 	Race = "< > CHOOSE    ENTER / A  SELECT",
 	RaceSelected = "ENTER / A  CONFIRM    BACKSPACE / B  BACK",
-	Customize = "^ v OPTION    < > CHANGE    CLICK AVATAR  SLASH    BACKSPACE / B  RACE",
+	Customize = "^ v TAB    < > PICK    ENTER / A  CONFIRM    BACKSPACE / B  RACE",
 }
 
 return Config
 ]]></string>
       </Properties>
     </Item>
-    <Item class="ModuleScript" referent="5">
+    <Item class="ModuleScript" referent="4">
       <Properties>
         <string name="Name">Customize</string>
-        <string name="Source"><![CDATA[-- Hollow Pixel: avatar customization.
--- One universal avatar for every race (Avatar.luau). The race does not
--- change the body: it only themes this screen (environment, light, colour,
--- emblem and label). The avatar stays on screen the whole time, idling,
--- and slashes on its own every few seconds or when clicked.
--- Controls: Up/Down (W/S, D-pad) pick a row, Left/Right (A/D) change it,
+        <string name="Source"><![CDATA[-- Hollow Pixel: character customization.
+-- Left: tabs (HAIR, HAIR COLOR, CLOTHING, and FORM for a Hollow) over a
+-- grid of picture icons. Right: the full illustrated character, idling,
+-- attacking on its own every few seconds or when clicked.
+-- Clothing is the chosen race's own set. A Hollow also picks a beast form
+-- with its own stat bonuses; its hair and clothing are its Arrancar look.
+-- Controls: Up/Down (W/S, D-pad) change tab, Left/Right (A/D) pick,
 -- Enter/Space/gamepad A confirm, Backspace/gamepad B change race; or click.
 -- Nothing here is saved; see docs/intro.md.
 
@@ -1850,90 +1625,107 @@ local Config = require(script.Parent:WaitForChild("Config"))
 local Pixel = require(script.Parent:WaitForChild("Pixel"))
 local Stage = require(script.Parent:WaitForChild("Stage"))
 local RaceSelect = require(script.Parent:WaitForChild("RaceSelect"))
-local Avatar = require(script.Parent:WaitForChild("Avatar"))
-local AvatarArt = require(script.Parent:WaitForChild("AvatarArt"))
+local Character = require(script.Parent:WaitForChild("Character"))
 
 local P = Config.Palette
-local A = Config.Avatar
+local C = Config.Character
 
 local Customize = {}
 
 export type Result = {
 	action: "confirm" | "back",
 	race: string?,
-	look: Avatar.Look?,
+	look: Character.Look?,
 }
 
-type Option = {
+type Tab = {
 	name: string,
-	field: string, -- key in Avatar.Look
+	field: string, -- key in Character.Look
 	count: number,
+	columns: number,
 	label: (number) -> string,
-	swatch: ((number) -> Color3)?,
+	icon: (Instance, number, Character.Look, number) -> (), -- (cell, index, look, z)
 }
 
-local OPTIONS: { Option } = {
-	{
-		name = "HAIR",
-		field = "hair",
-		count = #AvatarArt.Hair,
-		label = function(i)
-			return AvatarArt.Hair[i].Name
-		end,
-	},
-	{
-		name = "HAIR COLOR",
-		field = "hairColor",
-		count = #A.HairColors,
-		label = function(i)
-			return A.HairColors[i].Name
-		end,
-		swatch = function(i)
-			return A.HairColors[i].Main
-		end,
-	},
-	{
-		name = "OUTFIT",
-		field = "outfit",
-		count = #A.Outfits,
-		label = function(i)
-			return A.Outfits[i].Name
-		end,
-	},
-	{
-		name = "CLOTH COLOR",
-		field = "outfitColor",
-		count = #A.OutfitColors,
-		label = function(i)
-			return A.OutfitColors[i].Name
-		end,
-		swatch = function(i)
-			return A.OutfitColors[i].Main
-		end,
-	},
-	{
-		name = "ACCENT",
-		field = "accent",
-		count = #A.AccentColors,
-		label = function(i)
-			return A.AccentColors[i].Name
-		end,
-		swatch = function(i)
-			return A.AccentColors[i].Main
-		end,
-	},
-}
+local function tabsFor(raceId: string): { Tab }
+	local outfits = Character.outfits(raceId)
+	local tabs: { Tab } = {
+		{
+			name = "HAIR",
+			field = "hair",
+			count = #C.Hair,
+			columns = 3,
+			label = function(i)
+				return C.Hair[i].Name
+			end,
+			icon = function(cell, i, look, z)
+				Character.icon(cell, {
+					{ image = C.Body },
+					{ image = C.Hair[i].Image, color = C.HairColors[look.hairColor].Color },
+				}, C.HairIcon, z)
+			end,
+		},
+		{
+			name = "COLOR",
+			field = "hairColor",
+			count = #C.HairColors,
+			columns = 5,
+			label = function(i)
+				return C.HairColors[i].Name
+			end,
+			icon = function(cell, i, look, z)
+				Character.icon(cell, {
+					{ image = C.Body },
+					{ image = C.Hair[look.hair].Image, color = C.HairColors[i].Color },
+				}, C.HairIcon, z)
+			end,
+		},
+		{
+			name = "CLOTHING",
+			field = "outfit",
+			count = #outfits,
+			columns = 4,
+			label = function(i)
+				return outfits[i].Name
+			end,
+			icon = function(cell, i, _look, z)
+				Character.icon(cell, { { image = C.Body }, { image = outfits[i].Image } }, C.ClothIcon, z)
+			end,
+		},
+	}
+	if raceId == "Hollow" then
+		table.insert(tabs, 1, {
+			name = "FORM",
+			field = "form",
+			count = #Config.HollowForms,
+			columns = 2,
+			label = function(i)
+				return Config.HollowForms[i].Name
+			end,
+			icon = function(cell, i, _look, z)
+				local img = Stage.character(Config.HollowForms[i].Image, { face = "right" })
+				img.AnchorPoint = Vector2.new(0.5, 0.5)
+				img.Position = UDim2.fromScale(0.5, 0.5)
+				img.Size = UDim2.fromScale(0.95, 0.95)
+				img.ZIndex = z + 1
+				img.Parent = cell
+			end,
+		})
+	end
+	return tabs
+end
 
-function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): Result
+function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?): Result
 	stage:setCinematic(false)
 	local race = Config.Races[raceIndex]
 	local accent: Color3 = race.Accent
-	local look: Avatar.Look = table.clone(startLook or Avatar.defaultLook())
+	local isHollow = race.Id == "Hollow"
+	local look: Character.Look = Character.sanitize(startLook, race.Id)
+	local tabs = tabsFor(race.Id)
 
 	local scene = stage:newScene(P.Black)
 
 	---------------------------------------------------------------- theme
-	-- The race's environment behind everything, veiled, lit from below.
 	RaceSelect.backdrop(scene, race.Backdrop, 1)
 	local veil = Instance.new("Frame")
 	veil.Size = UDim2.fromScale(1, 1)
@@ -1959,8 +1751,6 @@ function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): 
 	underGradient.Parent = under
 
 	---------------------------------------------------------------- preview
-	-- Right side: the avatar on a lit pedestal, with the race's emblem
-	-- faint behind it (a theme mark, not a character).
 	local stageCenter = 0.7
 	local ghostEmblem = RaceSelect.emblem(race, scene, UDim2.fromScale(stageCenter, 0.42), 0.6, 3)
 	if ghostEmblem:IsA("ImageLabel") then
@@ -1971,8 +1761,8 @@ function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): 
 
 	local pedestal = Instance.new("Frame")
 	pedestal.AnchorPoint = Vector2.new(0.5, 0.5)
-	pedestal.Position = UDim2.fromScale(stageCenter, 0.82)
-	pedestal.Size = UDim2.fromScale(0.26, 0.06)
+	pedestal.Position = UDim2.fromScale(stageCenter, 0.86)
+	pedestal.Size = UDim2.fromScale(0.26, 0.05)
 	pedestal.BackgroundColor3 = accent
 	pedestal.BackgroundTransparency = 0.55
 	pedestal.BorderSizePixel = 0
@@ -1986,29 +1776,40 @@ function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): 
 	pedestalStroke.Thickness = 2
 	pedestalStroke.Parent = pedestal
 
-	local raceLabel = Stage.label(scene, race.Name, UDim2.fromScale(stageCenter, 0.875), UDim2.fromScale(0.3, 0.03), accent, 6)
+	local raceLabel = Stage.label(scene, race.Name, UDim2.fromScale(stageCenter, 0.905), UDim2.fromScale(0.3, 0.03), accent, 6)
 	raceLabel.AnchorPoint = Vector2.new(0.5, 0.5)
 	raceLabel.TextXAlignment = Enum.TextXAlignment.Center
 	local raceStroke = Instance.new("UIStroke")
 	raceStroke.Thickness = 2
 	raceStroke.Parent = raceLabel
-	local raceTag = Stage.label(scene, race.Tagline, UDim2.fromScale(stageCenter, 0.91), UDim2.fromScale(0.34, 0.016), P.Bone, 6)
-	raceTag.AnchorPoint = Vector2.new(0.5, 0.5)
-	raceTag.TextXAlignment = Enum.TextXAlignment.Center
+	-- For a Hollow, says which of its two shapes is on show.
+	local formCaption = Stage.label(scene, "", UDim2.fromScale(stageCenter, 0.94), UDim2.fromScale(0.34, 0.016), P.Bone, 6)
+	formCaption.AnchorPoint = Vector2.new(0.5, 0.5)
+	formCaption.TextXAlignment = Enum.TextXAlignment.Center
 
-	local avatar: Avatar.Controller? = nil
-	local avatarHeight = 0.6
-	local avatarPos = UDim2.fromScale(stageCenter, 0.83)
+	local avatar: Character.Controller? = nil
+	local showingBeast = false
+	local avatarPos = UDim2.fromScale(stageCenter, 0.87)
+	local tabIndex = 1
+
 	local function rebuildAvatar()
 		if avatar then
 			avatar:destroy()
 		end
-		local a = Avatar.new(look)
+		showingBeast = isHollow and tabs[tabIndex].field == "form"
+		local a: Character.Controller
+		if showingBeast then
+			a = Character.beast(Character.form(look).Image, "right")
+			Stage.place(a.root, Vector2.new(0.5, 1), avatarPos + UDim2.fromScale(0, 0.04), UDim2.fromScale(1, 0.62), 5)
+			formCaption.Text = "HOLLOW FORM"
+		else
+			a = Character.new(look, race.Id)
+			Stage.place(a.root, Vector2.new(0.5, 1), avatarPos, UDim2.fromScale(1, 0.74), 5)
+			formCaption.Text = if isHollow then "AFTER IT EVOLVES: " .. (race.Evolution or "") else race.Tagline
+		end
 		a.root.Parent = scene
-		Stage.place(a.root, Vector2.new(0.5, 1), avatarPos, UDim2.fromScale(1, avatarHeight), 5)
 		avatar = a
 	end
-	rebuildAvatar()
 
 	local function slash()
 		local a = avatar
@@ -2016,26 +1817,25 @@ function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): 
 			return
 		end
 		a:slash()
-		task.delay(A.Slash[1].Time, function()
+		task.delay(C.LungeTime, function()
 			if stage:alive(scene) then
 				stage:playSound(Config.Sounds.Clang, 0.4)
-				stage:slashFx(scene, "FxSlash", Vector2.new(stageCenter + 0.12, 0.5), 0.28, accent)
+				stage:slashFx(scene, if showingBeast then "FxClaw" else "FxSlash", Vector2.new(stageCenter + 0.12, 0.5), 0.28, accent)
 			end
 		end)
 	end
 
-	-- Click / tap the avatar to see the slash.
 	local avatarHit = Instance.new("TextButton")
 	avatarHit.Text = ""
 	avatarHit.BackgroundTransparency = 1
 	avatarHit.AnchorPoint = Vector2.new(0.5, 1)
 	avatarHit.Position = avatarPos
-	avatarHit.Size = UDim2.fromScale(0.3, avatarHeight)
+	avatarHit.Size = UDim2.fromScale(0.3, 0.72)
 	avatarHit.ZIndex = 12
 	avatarHit.Parent = scene
 	avatarHit.Activated:Connect(slash)
 
-	-- Aura motes in the race colour rising around the avatar.
+	-- Aura motes in the race colour rising around the character.
 	task.spawn(function()
 		local rng = Random.new()
 		while stage:alive(scene) do
@@ -2044,7 +1844,7 @@ function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): 
 			p.BorderSizePixel = 0
 			p.BackgroundColor3 = accent
 			p.Size = UDim2.fromOffset(size, size)
-			p.Position = UDim2.fromScale(stageCenter + rng:NextNumber(-0.13, 0.13), 0.84)
+			p.Position = UDim2.fromScale(stageCenter + rng:NextNumber(-0.13, 0.13), 0.87)
 			p.ZIndex = 4
 			p.Parent = scene
 			local life = rng:NextNumber(1.2, 2.2)
@@ -2059,11 +1859,10 @@ function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): 
 		end
 	end)
 
-	-- Slash on its own every so often so the animation is always visible.
-	if A.PreviewSlashEvery > 0 then
+	if C.PreviewSlashEvery > 0 then
 		task.spawn(function()
 			while stage:alive(scene) do
-				task.wait(A.PreviewSlashEvery)
+				task.wait(C.PreviewSlashEvery)
 				if stage:alive(scene) then
 					slash()
 				end
@@ -2071,84 +1870,144 @@ function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): 
 		end)
 	end
 
-	---------------------------------------------------------------- options
-	local menu, menuStroke = Stage.panel(scene, UDim2.fromScale(0.05, 0.1), UDim2.fromScale(0.4, 0.78), 6)
-	menu.BackgroundTransparency = 0.2
+	---------------------------------------------------------------- panel
+	local menu, menuStroke = Stage.panel(scene, UDim2.fromScale(0.04, 0.07), UDim2.fromScale(0.42, 0.84), 6)
+	menu.BackgroundTransparency = 0.15
 	menuStroke.Color = Color3.fromRGB(90, 90, 102)
-	local heading = Stage.label(menu, "YOUR AVATAR", UDim2.fromScale(0.06, 0.04), UDim2.fromScale(0.7, 0.05), P.White, 7)
+	local heading = Stage.label(menu, "CREATE YOUR CHARACTER", UDim2.fromScale(0.05, 0.03), UDim2.fromScale(0.9, 0.04), P.White, 7)
 	local headingStroke = Instance.new("UIStroke")
 	headingStroke.Thickness = 2
 	headingStroke.Parent = heading
 
-	local badgeEmblem = RaceSelect.emblem(race, menu, UDim2.fromScale(0.1, 0.135), 0.065, 7)
-	badgeEmblem.ZIndex = 7
-	local badge = Stage.label(menu, "RACE: " .. race.Name, UDim2.fromScale(0.17, 0.12), UDim2.fromScale(0.75, 0.032), accent, 7)
+	RaceSelect.emblem(race, menu, UDim2.fromScale(0.09, 0.11), 0.06, 7)
+	local badge = Stage.label(menu, "RACE: " .. race.Name, UDim2.fromScale(0.16, 0.095), UDim2.fromScale(0.78, 0.03), accent, 7)
 	badge.TextXAlignment = Enum.TextXAlignment.Left
 
+	-- Tabs.
+	type TabButton = { button: TextButton, stroke: UIStroke }
+	local tabButtons: { TabButton } = {}
+	local tabWidth = 0.9 / #tabs
+	for i, tab in tabs do
+		local b, s = Stage.button(menu, tab.name, UDim2.fromScale(0.05 + (i - 1) * tabWidth, 0.16), UDim2.fromScale(tabWidth - 0.012, 0.06), 8)
+		tabButtons[i] = { button = b, stroke = s }
+	end
+
 	local divider = Instance.new("Frame")
-	divider.Position = UDim2.fromScale(0.06, 0.185)
-	divider.Size = UDim2.new(0.88, 0, 0, 2)
+	divider.Position = UDim2.fromScale(0.05, 0.235)
+	divider.Size = UDim2.new(0.9, 0, 0, 2)
 	divider.BackgroundColor3 = accent
 	divider.BackgroundTransparency = 0.4
 	divider.BorderSizePixel = 0
 	divider.ZIndex = 7
 	divider.Parent = menu
 
-	type Row = {
-		frame: Frame,
-		stroke: UIStroke,
-		value: TextLabel?,
-		swatch: Frame?,
-		count: TextLabel?,
-		hit: TextButton,
-	}
-	local rows: { Row } = {}
-	local rowHeight = 0.095
-	local top = 0.215
+	-- Icon grid for the current tab.
+	local grid = Instance.new("Frame")
+	grid.Name = "Grid"
+	grid.BackgroundTransparency = 1
+	grid.Position = UDim2.fromScale(0.05, 0.26)
+	grid.Size = UDim2.fromScale(0.9, 0.46)
+	grid.ZIndex = 7
+	grid.Parent = menu
 
-	local focusedRow = 1
+	-- Name and details of the current pick.
+	local pickName = Stage.label(menu, "", UDim2.fromScale(0.05, 0.735), UDim2.fromScale(0.9, 0.032), accent:Lerp(P.White, 0.4), 8)
+	local pickLine1 = Stage.label(menu, "", UDim2.fromScale(0.05, 0.78), UDim2.fromScale(0.9, 0.02), P.Bone, 8)
+	local pickLine2 = Stage.label(menu, "", UDim2.fromScale(0.05, 0.81), UDim2.fromScale(0.9, 0.02), P.Bone, 8)
+
+	local backButton, backStroke = Stage.button(menu, "< RACE", UDim2.fromScale(0.05, 0.86), UDim2.fromScale(0.42, 0.08), 8)
+	local confirmButton, confirmStroke = Stage.button(menu, "CONFIRM", UDim2.fromScale(0.53, 0.86), UDim2.fromScale(0.42, 0.08), 8)
+	confirmButton.TextColor3 = accent
+	confirmStroke.Color = accent
+
+	type Cell = { button: TextButton, stroke: UIStroke }
+	local cells: { Cell } = {}
 	local done: Result? = nil
 
-	local function refreshRow(i: number)
-		local row = rows[i]
-		local option = OPTIONS[i]
-		if not row or not option then
-			return
+	local function drawSelection()
+		local tab = tabs[tabIndex]
+		local current = (look :: any)[tab.field] :: number
+		for i, cell in cells do
+			local on = i == current
+			cell.stroke.Color = if on then accent else Color3.fromRGB(60, 60, 70)
+			cell.stroke.Thickness = if on then 3 else 1
+			cell.button.BackgroundColor3 = if on then accent:Lerp(Color3.new(0, 0, 0), 0.75) else Color3.fromRGB(16, 16, 22)
 		end
-		local index = (look :: any)[option.field] :: number
-		if row.value then
-			row.value.Text = option.label(index)
-		end
-		if row.swatch then
-			row.swatch.BackgroundColor3 = if option.swatch then option.swatch(index) else P.Black
-		end
-		if row.count then
-			row.count.Text = string.format("%d/%d", index, option.count)
-		end
-	end
-
-	local backIndex = #OPTIONS + 1
-	local confirmIndex = #OPTIONS + 2
-
-	local function setFocus(i: number)
-		focusedRow = math.clamp(i, 1, confirmIndex)
-		for r, row in rows do
-			local on = r == focusedRow
-			row.stroke.Color = if on then accent else Color3.fromRGB(60, 60, 70)
-			row.stroke.Thickness = if on then 3 else 1
-			row.frame.BackgroundTransparency = if on then 0 else 0.35
+		pickName.Text = tab.label(current) .. string.format("  %d/%d", current, tab.count)
+		if tab.field == "form" then
+			local form = Config.HollowForms[current]
+			pickLine1.Text = form.BonusText[1] or ""
+			pickLine2.Text = form.BonusText[2] or ""
+			pickLine1.TextColor3 = Color3.fromRGB(120, 230, 140)
+			pickLine2.TextColor3 = Color3.fromRGB(120, 230, 140)
+		else
+			pickLine1.Text = if tab.field == "outfit" and isHollow then "WORN ONCE IT EVOLVES INTO AN ARRANCAR" else ""
+			pickLine2.Text = ""
+			pickLine1.TextColor3 = P.Bone
 		end
 	end
 
-	local function change(i: number, delta: number)
-		local option = OPTIONS[i]
-		if not option or done then
+	local function buildGrid()
+		grid:ClearAllChildren()
+		table.clear(cells)
+		local tab = tabs[tabIndex]
+		local layout = Instance.new("UIGridLayout")
+		layout.CellPadding = UDim2.fromScale(0.03, 0.03)
+		layout.CellSize = UDim2.fromScale(1 / tab.columns - 0.03, 1)
+		layout.SortOrder = Enum.SortOrder.LayoutOrder
+		layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		layout.Parent = grid
+		local square = Instance.new("UIAspectRatioConstraint")
+		square.AspectRatio = 1
+		square.Parent = layout
+		for i = 1, tab.count do
+			local cell = Instance.new("TextButton")
+			cell.Text = ""
+			cell.AutoButtonColor = false
+			cell.LayoutOrder = i
+			cell.BorderSizePixel = 0
+			cell.ClipsDescendants = true
+			cell.ZIndex = 8
+			cell.Parent = grid
+			local stroke = Instance.new("UIStroke")
+			stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+			stroke.Parent = cell
+			tab.icon(cell, i, look, 8)
+			cell.Activated:Connect(function()
+				if done then
+					return
+				end
+				;(look :: any)[tab.field] = i
+				stage:playSound(Config.Sounds.UiMove, 0.4)
+				drawSelection()
+				rebuildAvatar()
+			end)
+			cells[i] = { button = cell, stroke = stroke }
+		end
+		drawSelection()
+	end
+
+	local function setTab(i: number)
+		tabIndex = ((i - 1) % #tabs) + 1
+		for t, tb in tabButtons do
+			local on = t == tabIndex
+			tb.stroke.Color = if on then accent else Color3.fromRGB(90, 90, 100)
+			tb.stroke.Thickness = if on then 3 else 2
+			tb.button.TextColor3 = if on then accent else P.Bone
+		end
+		buildGrid()
+		rebuildAvatar()
+	end
+
+	local function step(delta: number)
+		if done then
 			return
 		end
-		local current = (look :: any)[option.field] :: number
-		;(look :: any)[option.field] = ((current - 1 + delta) % option.count) + 1
+		local tab = tabs[tabIndex]
+		local current = (look :: any)[tab.field] :: number
+		;(look :: any)[tab.field] = ((current - 1 + delta) % tab.count) + 1
 		stage:playSound(Config.Sounds.UiMove, 0.4)
-		refreshRow(i)
+		drawSelection()
 		rebuildAvatar()
 	end
 
@@ -2170,109 +2029,42 @@ function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): 
 		done = { action = "back", look = table.clone(look) }
 	end
 
-	local function makeRow(i: number, y: number): Row
-		local frame, stroke = Stage.panel(menu, UDim2.fromScale(0.05, y), UDim2.fromScale(0.9, rowHeight - 0.014), 8)
-		frame.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
-		local hit = Instance.new("TextButton")
-		hit.Text = ""
-		hit.BackgroundTransparency = 1
-		hit.Size = UDim2.fromScale(1, 1)
-		hit.ZIndex = 9
-		hit.Parent = frame
-		hit.MouseEnter:Connect(function()
-			setFocus(i)
+	for i, tb in tabButtons do
+		tb.button.Activated:Connect(function()
+			stage:playSound(Config.Sounds.UiMove, 0.4)
+			setTab(i)
 		end)
-		return { frame = frame, stroke = stroke, hit = hit }
 	end
-
-	for i, option in OPTIONS do
-		local row = makeRow(i, top + (i - 1) * rowHeight)
-		Stage.label(row.frame, option.name, UDim2.fromScale(0.04, 0.32), UDim2.fromScale(0.3, 0.36), P.White, 10)
-
-		local left = Stage.button(row.frame, "<", UDim2.fromScale(0.35, 0.15), UDim2.fromScale(0.08, 0.7), 11)
-		local valueX = 0.45
-		if option.swatch then
-			local swatch = Instance.new("Frame")
-			swatch.BorderSizePixel = 0
-			swatch.AnchorPoint = Vector2.new(0, 0.5)
-			swatch.Position = UDim2.fromScale(0.45, 0.5)
-			swatch.Size = UDim2.fromScale(0.06, 0.5)
-			swatch.ZIndex = 10
-			swatch.Parent = row.frame
-			local swatchStroke = Instance.new("UIStroke")
-			swatchStroke.Color = P.White
-			swatchStroke.Thickness = 1
-			swatchStroke.Parent = swatch
-			row.swatch = swatch
-			valueX = 0.53
-		end
-		local value = Stage.label(row.frame, "", UDim2.fromScale(valueX, 0.34), UDim2.fromScale(0.8 - valueX, 0.32), accent:Lerp(P.White, 0.5), 10)
-		value.TextXAlignment = Enum.TextXAlignment.Left
-		row.value = value
-		local right = Stage.button(row.frame, ">", UDim2.fromScale(0.81, 0.15), UDim2.fromScale(0.08, 0.7), 11)
-		local count = Stage.label(row.frame, "", UDim2.fromScale(0.9, 0.36), UDim2.fromScale(0.09, 0.28), Color3.fromRGB(150, 150, 160), 10)
-		row.count = count
-
-		left.Activated:Connect(function()
-			setFocus(i)
-			change(i, -1)
-		end)
-		right.Activated:Connect(function()
-			setFocus(i)
-			change(i, 1)
-		end)
-		left.MouseEnter:Connect(function()
-			setFocus(i)
-		end)
-		right.MouseEnter:Connect(function()
-			setFocus(i)
-		end)
-		rows[i] = row
-		refreshRow(i)
-	end
-
-	-- Two action rows under the options.
-	local actionsTop = top + #OPTIONS * rowHeight + 0.03
-
-	local backRow = makeRow(backIndex, actionsTop)
-	local backLabel = Stage.label(backRow.frame, "< CHANGE RACE", UDim2.fromScale(0.05, 0.32), UDim2.fromScale(0.9, 0.36), P.Bone, 10)
-	backLabel.TextXAlignment = Enum.TextXAlignment.Center
-	backRow.hit.Activated:Connect(back)
-	rows[backIndex] = backRow
-
-	local confirmRow = makeRow(confirmIndex, actionsTop + rowHeight)
-	local confirmLabel = Stage.label(confirmRow.frame, "CONFIRM AVATAR", UDim2.fromScale(0.05, 0.3), UDim2.fromScale(0.9, 0.4), accent, 10)
-	confirmLabel.TextXAlignment = Enum.TextXAlignment.Center
-	confirmRow.hit.Activated:Connect(confirm)
-	rows[confirmIndex] = confirmRow
+	backButton.Activated:Connect(back)
+	confirmButton.Activated:Connect(confirm)
+	backStroke.Color = Color3.fromRGB(90, 90, 100)
 
 	local hint = Stage.label(scene, Config.Hints.Customize, UDim2.fromScale(0.5, 0.968), UDim2.fromScale(0.86, 0.016), P.Bone, 10)
 	hint.AnchorPoint = Vector2.new(0.5, 0.5)
 	hint.TextXAlignment = Enum.TextXAlignment.Center
 
 	stage:onAction(function(action)
+		if done then
+			return
+		end
 		if action == "up" then
-			setFocus(if focusedRow <= 1 then confirmIndex else focusedRow - 1)
+			stage:playSound(Config.Sounds.UiMove, 0.4)
+			setTab(tabIndex - 1)
 		elseif action == "down" then
-			setFocus(if focusedRow >= confirmIndex then 1 else focusedRow + 1)
+			stage:playSound(Config.Sounds.UiMove, 0.4)
+			setTab(tabIndex + 1)
 		elseif action == "left" then
-			change(focusedRow, -1)
+			step(-1)
 		elseif action == "right" then
-			change(focusedRow, 1)
+			step(1)
 		elseif action == "back" then
 			back()
 		elseif action == "confirm" then
-			if focusedRow == backIndex then
-				back()
-			elseif focusedRow == confirmIndex then
-				confirm()
-			else
-				setFocus(confirmIndex)
-			end
+			confirm()
 		end
 	end)
 
-	setFocus(1)
+	setTab(1)
 	while done == nil do
 		task.wait()
 	end
@@ -2285,7 +2077,7 @@ return Customize
 ]]></string>
       </Properties>
     </Item>
-    <Item class="ModuleScript" referent="6">
+    <Item class="ModuleScript" referent="5">
       <Properties>
         <string name="Name">Pixel</string>
         <string name="Source"><![CDATA[--!strict
@@ -2551,10 +2343,10 @@ return Pixel
 ]]></string>
       </Properties>
     </Item>
-    <Item class="ModuleScript" referent="7">
+    <Item class="ModuleScript" referent="6">
       <Properties>
         <string name="Name">RaceSelect</string>
-        <string name="Source"><![CDATA[-- Hollow Pixel: race selection (Shinigami, Hollow, Arrancar).
+        <string name="Source"><![CDATA[-- Hollow Pixel: race selection (Shinigami, Hollow, Quincy).
 -- No characters or portraits: each race is an original illustrated emblem
 -- with its own light, fog, particles and environment. The whole screen
 -- takes on the focused race's environment and colour.
@@ -3098,7 +2890,7 @@ return RaceSelect
 ]]></string>
       </Properties>
     </Item>
-    <Item class="ModuleScript" referent="8">
+    <Item class="ModuleScript" referent="7">
       <Properties>
         <string name="Name">Stage</string>
         <string name="Source"><![CDATA[-- Hollow Pixel: the intro's screen and shared effects.

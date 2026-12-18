@@ -2,9 +2,10 @@
   <Item class="LocalScript" referent="0">
     <Properties>
       <string name="Name">HollowCombat</string>
-      <string name="Source"><![CDATA[-- Hollow Pixel: turn-based combat prototype, "First Encounter".
+      <string name="Source"><![CDATA[-- Hollow Pixel: turn-based combat prototype.
+-- "First Encounter" against THE SOVEREIGN, then wild Hollows (NEXT HOLLOW).
 -- Starts after the intro (player attribute IntroFinished) and uses the race
--- and the universal avatar look picked there. The rules live in CombatEngine (pure Luau),
+-- and the character (or Hollow beast form) picked there. The rules live in CombatEngine (pure Luau),
 -- numbers in CombatConfig; this script is only the screen and playback.
 -- Client-side only: no server validation, nothing is saved.
 
@@ -21,7 +22,7 @@ local Config = require(introFolder:WaitForChild("Config"))
 local Pixel = require(introFolder:WaitForChild("Pixel"))
 local Stage = require(introFolder:WaitForChild("Stage"))
 local Battle = require(introFolder:WaitForChild("Battle"))
-local Avatar = require(introFolder:WaitForChild("Avatar"))
+local Character = require(introFolder:WaitForChild("Character"))
 
 local P = Config.Palette
 local C = Config.SpriteColors
@@ -49,16 +50,30 @@ local function raceById(id: string?): any
 end
 
 local race = raceById(player:GetAttribute("Race"))
-local look = Avatar.defaultLook()
+local look = Character.defaultLook()
 local custom = player:GetAttribute("Customization")
 if typeof(custom) == "string" then
 	local ok, data = pcall(HttpService.JSONDecode, HttpService, custom)
 	if ok and type(data) == "table" then
-		look = Avatar.sanitize(data.look)
+		look = Character.sanitize(data.look, race.Id)
 	end
 end
 local aura: Color3 = race.Accent
 local raceRules = CombatConfig.Races[race.Id]
+-- A Hollow fights as its beast form until it evolves.
+local form = if race.Id == "Hollow" then Character.form(look) else nil
+
+-- Wild Hollows that have art (the rest wait for theirs).
+local function drawnHollows(): { any }
+	local list = {}
+	for _, h in CombatConfig.Hollows do
+		local id = Config.Images[h.Image]
+		if id and id ~= "" then
+			table.insert(list, h)
+		end
+	end
+	return list
+end
 
 local function setCoreGui(enabled: boolean)
 	pcall(StarterGui.SetCoreGuiEnabled, StarterGui, Enum.CoreGuiType.All, enabled)
@@ -91,14 +106,15 @@ local function setBar(track: Frame, value: number, max: number)
 	Pixel.tween(fill, 0.3, { Size = UDim2.fromScale(math.clamp(value / max, 0, 1), 1) })
 end
 
-local function runEncounter(): string
+local function runEncounter(enemy: any): string
+	local isBoss = enemy == CombatConfig.Boss
 	setCoreGui(false)
 	local stage = Stage.new("HollowCombat", 900)
 	stage.skipButton.Visible = false
 	stage:setCinematic(false)
 	local state = Engine.new(CombatConfig, race.Id, function(a, b)
 		return math.random(a, b)
-	end)
+	end, { enemy = enemy, bonus = if form then form.Bonus else nil })
 
 	local scene = stage:newScene(P.Black)
 	Battle.buildRuins(scene)
@@ -109,25 +125,43 @@ local function runEncounter(): string
 	-- Fighters.
 	local playerPos = UDim2.fromScale(0.26, 0.66)
 	local bossPos = UDim2.fromScale(0.76, 0.66)
-	local playerAvatar: Avatar.Controller
+	local playerChar: Character.Controller
 	local playerSprite: GuiObject
 
-	-- The same universal avatar for every race. Released, its outline
-	-- burns in the race colour instead of swapping the body.
+	-- The customized character. Released, it glows in the race colour. A
+	-- Hollow shows its beast form and becomes its Arrancar self (the
+	-- customized character) while evolved.
 	local function buildPlayerSprite(released: boolean)
-		if playerAvatar then
-			playerAvatar:destroy()
+		if playerChar then
+			playerChar:destroy()
 		end
-		local overrides = if released then { k = aura, S = aura:Lerp(Color3.new(1, 1, 1), 0.3) } else nil
-		playerAvatar = Avatar.new(look, overrides)
-		playerSprite = playerAvatar.root
+		local height
+		if form and not released then
+			playerChar = Character.beast(form.Image, "right")
+			height = 0.36
+		else
+			playerChar = Character.new(look, race.Id)
+			height = 0.44
+			if released then
+				playerChar:setGlow(aura)
+			end
+		end
+		playerSprite = playerChar.root
 		playerSprite.Parent = scene
-		Stage.place(playerSprite, Vector2.new(0.5, 1), playerPos, UDim2.fromScale(1, 0.32), 7)
+		Stage.place(playerSprite, Vector2.new(0.5, 1), playerPos, UDim2.fromScale(1, height), 7)
 	end
 	buildPlayerSprite(false)
 
-	local boss = Stage.character("Sovereign", { face = "left" })
-	Stage.placeCharacter(boss, scene, Vector2.new(0.5, 1), bossPos, 0.42, 7)
+	local boss: GuiObject
+	if isBoss then
+		boss = Stage.character("Sovereign", { face = "left" })
+		Stage.placeCharacter(boss, scene, Vector2.new(0.5, 1), bossPos, 0.42, 7)
+	else
+		local beast = Character.beast(enemy.Image, "left")
+		boss = beast.root
+		boss.Parent = scene
+		Stage.place(boss, Vector2.new(0.5, 1), bossPos + UDim2.fromScale(0, 0.02), UDim2.fromScale(1, 0.4), 7)
+	end
 
 	-- Guard shimmer around the boss while his guard holds.
 	local guardRing = Pixel.sprite(Pixel.ring(28, "S"), C, scene)
@@ -143,7 +177,7 @@ local function runEncounter(): string
 
 	-- Boss panel (top-left) and intent (top-right).
 	local bossPanel = Stage.panel(scene, UDim2.fromScale(0.03, 0.04), UDim2.fromScale(0.34, 0.1), 12)
-	Stage.label(bossPanel, CombatConfig.Boss.Name, UDim2.fromScale(0.04, 0.12), UDim2.fromScale(0.6, 0.28), P.Gold, 13)
+	Stage.label(bossPanel, enemy.Name, UDim2.fromScale(0.04, 0.12), UDim2.fromScale(0.6, 0.28), P.Gold, 13)
 	local guardTag = Stage.label(bossPanel, "GUARD", UDim2.fromScale(0.7, 0.12), UDim2.fromScale(0.26, 0.28), P.RivalBlade, 13)
 	guardTag.TextXAlignment = Enum.TextXAlignment.Right
 	local bossHp = bar(bossPanel, UDim2.fromScale(0.04, 0.58), UDim2.fromScale(0.92, 0.22), P.Blood, 13)
@@ -152,7 +186,7 @@ local function runEncounter(): string
 	Stage.label(intentPanel, "NEXT", UDim2.fromScale(0.04, 0.12), UDim2.fromScale(0.3, 0.26), P.Bone, 13)
 	local intentText = Stage.label(intentPanel, "", UDim2.fromScale(0.04, 0.52), UDim2.fromScale(0.92, 0.3), P.White, 13)
 
-	local log = Stage.label(scene, CombatConfig.EncounterTitle, UDim2.fromScale(0.5, 0.17), UDim2.fromScale(0.7, 0.035), P.White, 14)
+	local log = Stage.label(scene, if isBoss then CombatConfig.EncounterTitle else "WILD HOLLOW", UDim2.fromScale(0.5, 0.17), UDim2.fromScale(0.7, 0.035), P.White, 14)
 	log.AnchorPoint = Vector2.new(0.5, 0)
 	log.TextXAlignment = Enum.TextXAlignment.Center
 	local logStroke = Instance.new("UIStroke")
@@ -161,7 +195,7 @@ local function runEncounter(): string
 
 	-- Bottom command panel.
 	local command = Stage.panel(scene, UDim2.fromScale(0.03, 0.72), UDim2.fromScale(0.94, 0.24), 12)
-	Stage.label(command, race.Name, UDim2.fromScale(0.02, 0.06), UDim2.fromScale(0.3, 0.12), race.Accent, 13)
+	Stage.label(command, if form then race.Name .. " - " .. form.Name else race.Name, UDim2.fromScale(0.02, 0.06), UDim2.fromScale(0.34, 0.12), race.Accent, 13)
 	Stage.label(command, "HP", UDim2.fromScale(0.02, 0.26), UDim2.fromScale(0.05, 0.1), P.Bone, 13)
 	local hpBar = bar(command, UDim2.fromScale(0.08, 0.27), UDim2.fromScale(0.26, 0.08), P.Blood, 13)
 	Stage.label(command, "SP", UDim2.fromScale(0.02, 0.42), UDim2.fromScale(0.05, 0.1), P.Bone, 13)
@@ -191,7 +225,7 @@ local function runEncounter(): string
 		setBar(hpBar, p.hp, p.maxHp)
 		setBar(spBar, p.sp, p.maxSp)
 		setBar(gaugeBar, if state:isReleased() then p.releasedTurns else p.gauge, if state:isReleased() then CombatConfig.Player.ReleasedTurns else CombatConfig.Player.GaugeMax)
-		gaugeLabel.Text = if state:isReleased() then raceRules.ReleaseName .. " " .. p.releasedTurns .. " TURNS" else raceRules.ReleaseName .. " GAUGE"
+		gaugeLabel.Text = if state:isReleased() then (raceRules.ReleasedName or raceRules.ReleaseName) .. " " .. p.releasedTurns .. " TURNS" else raceRules.ReleaseName .. " GAUGE"
 		numbers.Text = string.format("HP %d/%d  SP %d/%d", p.hp, p.maxHp, p.sp, p.maxSp)
 		setBar(bossHp, state.boss.hp, state.boss.maxHp)
 		guardTag.Visible = state.boss.guarded
@@ -267,33 +301,51 @@ local function runEncounter(): string
 
 	local currentAction: string? = nil
 
+	-- The effect for the action being played (an evolved Hollow uses a blade).
+	local function playerFx(): any
+		local action = currentAction or "Strike"
+		local released = raceRules.ReleasedFx
+		if released and state:isReleased() and released[action] then
+			return released[action]
+		end
+		local fx = raceRules.Fx
+		return fx and (fx[action] or fx.Strike)
+	end
+
 	local function play(events: { any })
 		for _, e in events do
 			if e.text then
 				log.Text = e.text
 			end
 			if e.kind == "damage" and e.target == "boss" then
-				local fx = raceRules.Fx and raceRules.Fx[currentAction or "Strike"] or (raceRules.Fx and raceRules.Fx.Strike)
-				playerAvatar:slash()
+				local fx = playerFx()
 				if not fx or fx.kind == "slash" then
 					lunge(playerSprite, playerPos, UDim2.fromScale(0.6, 0.66))
+				else
+					playerChar:slash()
 				end
 				stage:playSound(Config.Sounds.Clang, 0.7)
 				attackFx(fx, playerHit, bossHit, aura)
-				popNumber(bossHit, tostring(e.amount), P.White)
-				stage:shake(0.25, 8)
+				if e.crit then
+					popNumber(bossHit, e.amount .. "!", P.Gold)
+					stage:shake(0.35, 14)
+				else
+					popNumber(bossHit, tostring(e.amount), P.White)
+					stage:shake(0.25, 8)
+				end
 			elseif e.kind == "blocked" then
-				local fx = raceRules.Fx and raceRules.Fx[currentAction or "Strike"] or (raceRules.Fx and raceRules.Fx.Strike)
-				playerAvatar:slash()
+				local fx = playerFx()
 				if not fx or fx.kind == "slash" then
 					lunge(playerSprite, playerPos, UDim2.fromScale(0.6, 0.66))
+				else
+					playerChar:slash()
 				end
 				stage:playSound(Config.Sounds.Clang, 0.7)
 				attackFx(fx, playerHit, bossHit, P.Gold)
 				popNumber(bossHit, "0", P.RivalBlade)
 			elseif e.kind == "damage" and e.target == "player" then
 				lunge(boss, bossPos, UDim2.fromScale(0.68, 0.66))
-				attackFx(CombatConfig.Boss.Fx, bossHit, playerHit, P.RivalBlade)
+				attackFx(enemy.Fx, bossHit, playerHit, P.RivalBlade)
 				popNumber(playerHit, tostring(e.amount), P.Crimson)
 				stage:flash(P.Blood, 0.03, 0.02, 0.2)
 				stage:shake(0.3, 10)
@@ -301,7 +353,7 @@ local function runEncounter(): string
 				popNumber(playerHit, "+" .. e.amount, Color3.fromRGB(90, 230, 120))
 			elseif e.kind == "dodge" then
 				lunge(boss, bossPos, UDim2.fromScale(0.68, 0.66))
-				attackFx(CombatConfig.Boss.Fx, bossHit, playerHit - Vector2.new(0.1, 0), P.RivalBlade)
+				attackFx(enemy.Fx, bossHit, playerHit - Vector2.new(0.1, 0), P.RivalBlade)
 				playerSprite.Visible = false
 				stage:playSound(Config.Sounds.FlashStep, 0.8)
 				rain:freeze(Vector2.new(playerHit.X, playerHit.Y), Config.Rain.FreezeRadius * 0.8, 0.7)
@@ -315,9 +367,12 @@ local function runEncounter(): string
 				buildPlayerSprite(true)
 				stage:shockwave(scene, playerHit, P.Crimson, 0.05, 0.9, 0.5)
 				stage:particles(scene, 1.5, P.Crimson, 40, 6, Rect.new(0.2, 0.4, 0.32, 0.66))
+				if form then
+					log.Text = "EVOLVES INTO AN " .. (race.Evolution or "ARRANCAR")
+				end
 			elseif e.kind == "releaseEnd" then
 				buildPlayerSprite(false)
-				log.Text = raceRules.ReleaseName .. " FADES"
+				log.Text = (raceRules.ReleasedName or raceRules.ReleaseName) .. " FADES"
 			elseif e.kind == "guardBroken" then
 				stage:playSound(Config.Sounds.Impact, 1)
 				stage:flash(P.White, 0.02, 0.1, 0.5)
@@ -402,7 +457,7 @@ local function runEncounter(): string
 
 	refresh()
 	task.wait(1.2)
-	log.Text = "HIS GUARD WON'T BREAK TO ORDINARY BLADES"
+	log.Text = if state.boss.guarded then "HIS GUARD WON'T BREAK TO ORDINARY BLADES" else enemy.Name .. " BLOCKS YOUR PATH"
 
 	while result == nil do
 		task.wait(0.1)
@@ -419,13 +474,14 @@ local function runEncounter(): string
 	veil.ZIndex = 20
 	veil.Parent = scene
 	Pixel.tween(veil, 0.6, { BackgroundTransparency = 0.25 })
-	local headline = Stage.label(scene, if result == "win" then CombatConfig.Boss.Name .. " RETREATS" else "YOU FALL IN THE RAIN", UDim2.fromScale(0.5, 0.4), UDim2.fromScale(0.8, 0.07), if result == "win" then P.Gold else P.Crimson, 21)
+	local headline = Stage.label(scene, if result == "win" then (enemy.DefeatText or enemy.Name .. " FALLS") else "YOU FALL IN THE RAIN", UDim2.fromScale(0.5, 0.4), UDim2.fromScale(0.8, 0.07), if result == "win" then P.Gold else P.Crimson, 21)
 	headline.AnchorPoint = Vector2.new(0.5, 0.5)
 	headline.TextXAlignment = Enum.TextXAlignment.Center
 
 	local choice: string? = nil
 	local buttons: { { b: TextButton, s: UIStroke, id: string } } = {}
-	local labels = if result == "win" then { { "CONTINUE", "close" } } else { { "RETRY", "retry" }, { "CLOSE", "close" } }
+	local nextLabel = if #drawnHollows() > 0 then { "NEXT HOLLOW", "next" } else { "CONTINUE", "close" }
+	local labels = if result == "win" then { nextLabel, { "CLOSE", "close" } } else { { "RETRY", "retry" }, { "CLOSE", "close" } }
 	for i, item in labels do
 		local x = 0.5 + (i - (#labels + 1) / 2) * 0.22
 		local b, s = Stage.button(scene, item[1], UDim2.fromScale(x, 0.56), UDim2.fromScale(0.18, 0.07), 21)
@@ -444,7 +500,7 @@ local function runEncounter(): string
 	end
 	drawEnd()
 	stage:onAction(function(action)
-		if action == "left" or action == "right" then
+		if (action == "left" or action == "right") and #buttons > 1 then
 			endFocus = if endFocus == 1 then #buttons else 1
 			drawEnd()
 		elseif action == "confirm" then
@@ -459,10 +515,12 @@ local function runEncounter(): string
 	return choice :: string
 end
 
--- Retry loops; any error closes the screen so the player is never stuck.
+-- Retry and next-Hollow loops; any error closes the screen so the player
+-- is never stuck.
 task.spawn(function()
+	local enemy = CombatConfig.Boss
 	while true do
-		local ok, choice = pcall(runEncounter)
+		local ok, choice = pcall(runEncounter, enemy)
 		if not ok then
 			warn("[HollowCombat] encounter failed, closing:", choice)
 			local gui = player.PlayerGui:FindFirstChild("HollowCombat")
@@ -472,7 +530,14 @@ task.spawn(function()
 			setCoreGui(true)
 			return
 		end
-		if choice ~= "retry" then
+		if choice == "next" then
+			local pool = drawnHollows()
+			local pick = pool[math.random(1, #pool)]
+			if pick == enemy and #pool > 1 then
+				pick = pool[(table.find(pool, pick) :: number) % #pool + 1]
+			end
+			enemy = pick
+		elseif choice ~= "retry" then
 			return
 		end
 	end
@@ -515,9 +580,10 @@ CombatConfig.Actions = {
 	Release = { Name = "RELEASE", Sp = 0 }, -- needs a full gauge
 }
 
--- Each race has its own skill and its own flavour of Release. Every race
--- uses the same universal avatar; Release lights its outline in the race
--- colour (see HollowCombat/init.client.luau).
+-- Each race has its own skill and its own flavour of Release. Shinigami
+-- and Quincy glow in their race colour when released. A Hollow fights as
+-- its beast form (Config.HollowForms, with that form's stat bonus) and
+-- EVOLVE turns it into its Arrancar shape for the release turns.
 CombatConfig.Races = {
 	Shinigami = {
 		Skill = { Name = "SPIRIT SLASH", Damage = { 18, 24 }, Sp = 15 },
@@ -533,26 +599,35 @@ CombatConfig.Races = {
 	Hollow = {
 		Skill = { Name = "RAVAGE", Damage = { 14, 18 }, Sp = 15, Heal = 10 },
 		ReleaseName = "EVOLVE",
+		ReleasedName = "ARRANCAR", -- shown while evolved
 		Fx = {
 			Strike = { kind = "slash", image = "FxClaw" },
 			Skill = { kind = "slash", image = "FxClaw", size = 0.45 },
 			Finisher = { kind = "shot", image = "FxCrescent", size = 0.55, count = 2 },
 		},
+		-- While evolved the Arrancar fights with a blade.
+		ReleasedFx = {
+			Strike = { kind = "slash", image = "FxSlash" },
+			Skill = { kind = "slash", image = "FxSlash", size = 0.45 },
+		},
 		Finisher = { Name = "CRIMSON ROAR", Damage = { 40, 48 }, Heal = 15 },
 	},
-	Arrancar = {
-		Skill = { Name = "VOID LANCE", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35 },
-		ReleaseName = "AWAKEN",
+	Quincy = {
+		Skill = { Name = "LIGHT ARROW", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35 },
+		ReleaseName = "ASCEND",
 		Fx = {
-			Strike = { kind = "slash", image = "FxSlash" },
-			Skill = { kind = "shot", image = "FxCrescent", size = 0.26 },
-			Finisher = { kind = "shot", image = "FxCrescent", size = 0.5, count = 3 },
+			Strike = { kind = "shot", image = "FxArrow", size = 0.2 },
+			Skill = { kind = "shot", image = "FxArrow", size = 0.28 },
+			Finisher = { kind = "shot", image = "FxArrow", size = 0.32, count = 5 },
 		},
-		Finisher = { Name = "HOLLOW FLARE", Damage = { 46, 54 } },
+		Finisher = { Name = "STAR VOLLEY", Damage = { 46, 54 } },
 	},
 }
 
--- THE SOVEREIGN. While his guard holds, ordinary attacks do nothing;
+-- Crit hits (Hollow form bonus) deal this much more.
+CombatConfig.CritMultiplier = 1.5
+
+-- THE SOVEREIGN, the first encounter. While his guard holds, ordinary attacks do nothing;
 -- released attacks get half through; a finisher breaks it for good.
 CombatConfig.Boss = {
 	Name = "THE SOVEREIGN",
@@ -572,6 +647,55 @@ CombatConfig.Boss = {
 	},
 	PatternGuarded = { "Observe", "Edge", "Edge", "Gather", "Judgement" },
 	PatternBroken = { "Edge", "Sweep", "Gather", "Judgement", "Sweep" },
+	DefeatText = "THE SOVEREIGN RETREATS",
+}
+
+-- Wild Hollows fought after the first encounter ("NEXT HOLLOW"). Image is
+-- a key in the intro's Config.Images; a Hollow whose image is still "" is
+-- left out of the rotation until its art exists. No guard: every hit lands.
+-- Each turn a Hollow follows its Pattern: a light attack, a charge (its
+-- next hit lands 25% harder) and a heavy attack it telegraphs a turn ahead.
+type Move = { string | number }
+local function hollow(id: string, name: string, hp: number, light: Move, heavy: Move, charge: { string }): any
+	return {
+		Id = id,
+		Name = name,
+		Image = "Hollow" .. id,
+		MaxHp = hp,
+		Fx = { kind = "slash", image = "FxClaw", size = 0.3 },
+		Moves = {
+			Light = { Intent = light[1], Name = light[2], Damage = { light[3], light[4] } },
+			Heavy = { Intent = heavy[1], Name = heavy[2], Damage = { heavy[3], heavy[4] } },
+			Charge = { Intent = charge[1], Name = charge[2], Charge = true },
+		},
+		Pattern = { "Light", "Light", "Charge", "Heavy" },
+		DefeatText = name .. " DISSOLVES",
+	}
+end
+
+CombatConfig.Hollows = {
+	-- The four beast forms also roam wild.
+	hollow("Scorpion", "STING SCORPION", 150, { "RAISES ITS CLAWS", "PINCER", 11, 15 }, { "ARCHES ITS TAIL", "VENOM STING", 24, 28 }, { "SKITTERS SIDEWAYS", "SKITTER" }),
+	hollow("Gorilla", "BONE GORILLA", 200, { "POUNDS ITS CHEST", "HAMMER FIST", 13, 17 }, { "RAISES BOTH FISTS", "GROUND BREAKER", 26, 30 }, { "ROARS", "WAR ROAR" }),
+	hollow("Serpent", "PALE SERPENT", 160, { "FLICKS ITS TONGUE", "FANG", 10, 14 }, { "COILS TIGHT", "CRUSHING COIL", 22, 26 }, { "SHEDS ITS SKIN", "SHED" }),
+	hollow("Raven", "BLACK RAVEN", 130, { "CIRCLES ABOVE", "TALON DIVE", 12, 16 }, { "SPREADS ITS WINGS", "FEATHER STORM", 22, 26 }, { "VANISHES INTO SHADOW", "SHADOW" }),
+	-- Wild only.
+	hollow("Mantis", "BLADE MANTIS", 140, { "SWAYS ITS SCYTHES", "TWIN SCYTHE", 12, 16 }, { "CROSSES ITS BLADES", "SCYTHE FLURRY", 24, 28 }, { "GOES STILL", "PRAY" }),
+	hollow("Spider", "HOLLOW WIDOW", 150, { "TWITCHES ITS LEGS", "BITE", 10, 14 }, { "SPINS A WIDE WEB", "WEB SNARE", 20, 24 }, { "WEAVES IN THE DARK", "WEAVE" }),
+	hollow("Wolf", "GRAVE WOLF", 140, { "BARES ITS FANGS", "REND", 12, 16 }, { "HOWLS AT THE MOON", "PACK FRENZY", 22, 26 }, { "CIRCLES YOU", "STALK" }),
+	hollow("Boar", "TUSK BOAR", 180, { "PAWS THE GROUND", "GORE", 12, 16 }, { "LOWERS ITS TUSKS", "STAMPEDE", 26, 30 }, { "SNORTS", "BRISTLE" }),
+	hollow("Crab", "IRON CRAB", 190, { "CLACKS ITS CLAW", "CLAMP", 10, 14 }, { "HUNKERS DOWN", "SHELL CRUSH", 22, 26 }, { "HARDENS ITS SHELL", "HARDEN" }),
+	hollow("Centipede", "HUNDRED-LEG", 150, { "RIPPLES ITS LEGS", "LASH", 11, 15 }, { "REARS UP HIGH", "COIL STRIKE", 23, 27 }, { "BURROWS", "BURROW" }),
+	hollow("Owl", "HUSH OWL", 130, { "TURNS ITS HEAD", "SILENT TALON", 11, 15 }, { "FIXES ITS EYES ON YOU", "DREAD GAZE", 22, 26 }, { "FLUFFS ITS FEATHERS", "HUSH" }),
+	hollow("Shark", "SAND SHARK", 170, { "CIRCLES BELOW", "BITE", 12, 16 }, { "SURGES UP", "BREACH", 26, 30 }, { "SMELLS BLOOD", "BLOOD SCENT" }),
+	hollow("Toad", "BOG TOAD", 170, { "PUFFS ITS THROAT", "TONGUE WHIP", 10, 14 }, { "SQUATS LOW", "BODY SLAM", 24, 28 }, { "CROAKS", "SWELL" }),
+	hollow("Moth", "ASH MOTH", 120, { "FLUTTERS", "DUST WING", 10, 14 }, { "GLOWS FAINTLY", "BLINDING SCALES", 20, 24 }, { "DRIFTS TO THE LIGHT", "DRIFT" }),
+	hollow("Hyena", "GRIN HYENA", 140, { "CACKLES", "SNAP", 11, 15 }, { "LAUGHS AND LUNGES", "MAULING", 22, 26 }, { "LICKS ITS LIPS", "HUNGER" }),
+	hollow("Bull", "HORN BULL", 190, { "SCRAPES A HOOF", "HORN HOOK", 12, 16 }, { "LOWERS ITS HORNS", "CHARGE", 28, 32 }, { "STEAMS", "FURY" }),
+	hollow("Jelly", "DRIFT JELLY", 130, { "TRAILS ITS TENDRILS", "STING", 9, 13 }, { "PULSES", "SHOCK WAVE", 20, 24 }, { "GLOWS", "PULSE" }),
+	hollow("Lizard", "SCALE LIZARD", 150, { "FLICKS ITS TAIL", "TAIL WHIP", 11, 15 }, { "OPENS ITS JAWS", "JAW SNAP", 22, 26 }, { "BASKS", "BASK" }),
+	hollow("Golem", "MASK GOLEM", 230, { "GRINDS FORWARD", "STONE FIST", 12, 16 }, { "RAISES A BOULDER", "LANDSLIDE", 28, 32 }, { "GATHERS RUBBLE", "RUBBLE" }),
+	hollow("Bat", "HOLLOW BAT", 120, { "SCREECHES", "BITE", 10, 14 }, { "DIVES FROM ABOVE", "SONIC SHRIEK", 20, 24 }, { "HANGS IN THE DARK", "ROOST" }),
 }
 
 return CombatConfig
@@ -587,9 +711,11 @@ return CombatConfig
 -- The UI asks for available actions, calls act(), and plays back the
 -- returned events in order.
 --
--- Turn: the player acts, then the boss performs the move it telegraphed
--- last turn, then SP regenerates, the release timer ticks, and the boss
--- picks (and telegraphs) its next move.
+-- Turn: the player acts, then the enemy performs the move it telegraphed
+-- last turn, then SP regenerates, the release timer ticks, and the enemy
+-- picks (and telegraphs) its next move. The enemy ("boss" in the state)
+-- is any entry shaped like CombatConfig.Boss or CombatConfig.Hollows[i].
+-- An enemy with PatternGuarded starts behind a guard; others do not.
 
 local Engine = {}
 Engine.__index = Engine
@@ -599,6 +725,23 @@ export type Event = {
 	target: string?, -- "player" | "boss"
 	amount: number?,
 	text: string?,
+	crit: boolean?,
+}
+
+-- Stat bonus (a Hollow beast form's). See Config.HollowForms.
+export type Bonus = {
+	Hp: number?,
+	Sp: number?,
+	SpRegen: number?,
+	Power: number?,
+	Crit: number?,
+	Evade: number?,
+	Drain: number?,
+}
+
+export type Options = {
+	enemy: any?, -- defaults to config.Boss
+	bonus: Bonus?,
 }
 
 export type ActionInfo = {
@@ -614,6 +757,8 @@ type Fighter = { hp: number, maxHp: number }
 export type State = typeof(setmetatable(
 	{} :: {
 		config: any,
+		enemy: any,
+		bonus: Bonus,
 		raceId: string,
 		race: any,
 		rng: (number, number) -> number,
@@ -625,16 +770,30 @@ export type State = typeof(setmetatable(
 	Engine
 ))
 
-function Engine.new(config: any, raceId: string, rng: (number, number) -> number): State
+local function patternOf(enemy: any, guarded: boolean): { string }
+	if guarded and enemy.PatternGuarded then
+		return enemy.PatternGuarded
+	end
+	return enemy.PatternBroken or enemy.Pattern
+end
+
+function Engine.new(config: any, raceId: string, rng: (number, number) -> number, options: Options?): State
 	local race = config.Races[raceId] or config.Races.Shinigami
 	local p = config.Player
+	local enemy = (options and options.enemy) or config.Boss
+	local bonus: Bonus = (options and options.bonus) or {}
+	local maxHp = p.MaxHp + (bonus.Hp or 0)
+	local maxSp = p.MaxSp + (bonus.Sp or 0)
+	local guarded = enemy.PatternGuarded ~= nil
 	local self = setmetatable({
 		config = config,
+		enemy = enemy,
+		bonus = bonus,
 		raceId = if config.Races[raceId] then raceId else "Shinigami",
 		race = race,
 		rng = rng,
-		player = { hp = p.MaxHp, maxHp = p.MaxHp, sp = p.StartSp, maxSp = p.MaxSp, gauge = 0, releasedTurns = 0 },
-		boss = { hp = config.Boss.MaxHp, maxHp = config.Boss.MaxHp, guarded = true, charged = false, patternIndex = 1, nextMove = config.Boss.PatternGuarded[1] },
+		player = { hp = maxHp, maxHp = maxHp, sp = p.StartSp, maxSp = maxSp, gauge = 0, releasedTurns = 0 },
+		boss = { hp = enemy.MaxHp, maxHp = enemy.MaxHp, guarded = guarded, charged = false, patternIndex = 1, nextMove = patternOf(enemy, guarded)[1] },
 		turn = 1,
 		over = nil :: string?,
 	}, Engine)
@@ -646,7 +805,7 @@ function Engine.isReleased(self: State): boolean
 end
 
 function Engine.intent(self: State): string
-	return self.config.Boss.Moves[self.boss.nextMove].Intent
+	return self.enemy.Moves[self.boss.nextMove].Intent
 end
 
 function Engine.actions(self: State): { ActionInfo }
@@ -675,41 +834,17 @@ local function roll(self: State, range: { number }): number
 	return self.rng(range[1], range[2])
 end
 
+-- True with probability chance (0-1).
+local function chance(self: State, p: number?): boolean
+	return p ~= nil and p > 0 and self.rng(1, 100) <= math.floor(p * 100 + 0.5)
+end
+
 local function addGauge(self: State, amount: number)
 	if self:isReleased() then
 		return
 	end
 	local p = self.player
 	p.gauge = math.min(self.config.Player.GaugeMax, p.gauge + amount)
-end
-
--- Damage from the player to the boss, applying release and guard rules.
-local function hitBoss(self: State, events: { Event }, base: number, opts: { finisher: boolean?, pierce: number? })
-	local cfg = self.config
-	local released = self:isReleased()
-	local amount = base * (if released then cfg.Player.ReleasedMultiplier else 1)
-	local boss = self.boss
-
-	if boss.guarded and not opts.finisher then
-		local through = if released then cfg.Boss.ReleasedThroughGuard else cfg.Boss.GuardedMultiplier
-		through = math.max(through, opts.pierce or 0)
-		amount *= through
-	end
-	amount = math.floor(amount + 0.5)
-
-	if amount <= 0 then
-		table.insert(events, { kind = "blocked", target = "boss", amount = 0, text = "HE DOESN'T EVEN FLINCH" })
-	else
-		boss.hp = math.max(0, boss.hp - amount)
-		table.insert(events, { kind = "damage", target = "boss", amount = amount })
-	end
-
-	if opts.finisher and boss.guarded then
-		boss.guarded = false
-		boss.patternIndex = 0
-		table.insert(events, { kind = "guardBroken", target = "boss", text = "HIS GUARD SHATTERS" })
-	end
-	addGauge(self, cfg.Player.GaugeOnHit)
 end
 
 local function healPlayer(self: State, events: { Event }, amount: number)
@@ -721,10 +856,47 @@ local function healPlayer(self: State, events: { Event }, amount: number)
 	end
 end
 
+-- Damage from the player to the boss, applying release and guard rules.
+local function hitBoss(self: State, events: { Event }, base: number, opts: { finisher: boolean?, pierce: number? })
+	local cfg = self.config
+	local released = self:isReleased()
+	local amount = base * (if released then cfg.Player.ReleasedMultiplier else 1) * (1 + (self.bonus.Power or 0))
+	local boss = self.boss
+	local crit = chance(self, self.bonus.Crit)
+	if crit then
+		amount *= cfg.CritMultiplier or 1.5
+	end
+
+	if boss.guarded and not opts.finisher then
+		local through = if released then self.enemy.ReleasedThroughGuard else self.enemy.GuardedMultiplier
+		through = math.max(through, opts.pierce or 0)
+		amount *= through
+	end
+	amount = math.floor(amount + 0.5)
+
+	if amount <= 0 then
+		table.insert(events, { kind = "blocked", target = "boss", amount = 0, text = "HE DOESN'T EVEN FLINCH" })
+	else
+		boss.hp = math.max(0, boss.hp - amount)
+		table.insert(events, { kind = "damage", target = "boss", amount = amount, crit = crit or nil })
+		local drained = math.floor(amount * (self.bonus.Drain or 0))
+		if drained > 0 then
+			healPlayer(self, events, drained)
+		end
+	end
+
+	if opts.finisher and boss.guarded then
+		boss.guarded = false
+		boss.patternIndex = 0
+		table.insert(events, { kind = "guardBroken", target = "boss", text = "HIS GUARD SHATTERS" })
+	end
+	addGauge(self, cfg.Player.GaugeOnHit)
+end
+
 local function checkOver(self: State, events: { Event }): boolean
 	if self.boss.hp <= 0 then
 		self.over = "win"
-		table.insert(events, { kind = "win", text = self.config.Boss.Name .. " RETREATS" })
+		table.insert(events, { kind = "win", text = self.enemy.DefeatText or (self.enemy.Name .. " FALLS") })
 		return true
 	elseif self.player.hp <= 0 then
 		self.over = "lose"
@@ -736,7 +908,7 @@ end
 
 local function pickNextMove(self: State)
 	local boss = self.boss
-	local pattern = if boss.guarded then self.config.Boss.PatternGuarded else self.config.Boss.PatternBroken
+	local pattern = patternOf(self.enemy, boss.guarded)
 	boss.patternIndex = (boss.patternIndex % #pattern) + 1
 	boss.nextMove = pattern[boss.patternIndex]
 end
@@ -798,12 +970,15 @@ function Engine.act(self: State, actionId: string): { Event }
 		return events
 	end
 
-	-- The boss answers with the move it telegraphed.
-	local move = cfg.Boss.Moves[self.boss.nextMove]
+	-- The enemy answers with the move it telegraphed.
+	local move = self.enemy.Moves[self.boss.nextMove]
 	if move.Damage then
 		if stepping then
 			table.insert(events, { kind = "dodge", target = "player", text = "YOU VANISH. " .. move.Name .. " CUTS ONLY RAIN" })
 			hitBoss(self, events, roll(self, cfg.Actions.SpeedStep.Counter), {})
+		elseif chance(self, self.bonus.Evade) then
+			self.boss.charged = false
+			table.insert(events, { kind = "dodge", target = "player", text = "YOU SLIP PAST " .. move.Name })
 		else
 			local amount = roll(self, move.Damage)
 			if self.boss.charged then
@@ -824,7 +999,7 @@ function Engine.act(self: State, actionId: string): { Event }
 			table.insert(events, { kind = "say", text = "NOTHING TO DODGE" })
 		end
 	else
-		table.insert(events, { kind = "say", text = cfg.Boss.Name .. " " .. self:intent() })
+		table.insert(events, { kind = "say", text = self.enemy.Name .. " " .. self:intent() })
 		if stepping then
 			table.insert(events, { kind = "say", text = "NOTHING TO DODGE" })
 		end
@@ -835,7 +1010,7 @@ function Engine.act(self: State, actionId: string): { Event }
 	end
 
 	-- End of turn.
-	p.sp = math.min(p.maxSp, p.sp + cfg.Player.SpRegen)
+	p.sp = math.min(p.maxSp, p.sp + cfg.Player.SpRegen + (self.bonus.SpRegen or 0))
 	if endReleaseNow then
 		p.releasedTurns = 0
 		table.insert(events, { kind = "releaseEnd", target = "player" })
