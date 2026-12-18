@@ -76,3 +76,51 @@ and Speed Step matter.
 - Evolution and the wild-win count are client-side and reset when the player leaves.
 - One enemy at a time; there are no multi-enemy fights or party members yet.
 - Sounds use the intro's `Config.Sounds` slots, which are empty for now.
+
+## Tutorial, main menu and progression
+
+After the intro, **KAZEA's tutorial** runs once. It has a dialogue box with his portrait, then a
+guided fight against a weakened Hollow. A gold KAZEA tip under the log reacts to the situation:
+strike, speed step a wind-up, guard for SP, release on a full gauge, then finish. The text is in
+`CombatConfig.Tutorial`.
+
+Then the **main menu** (`Menu.luau`) shows a character card on the left: the character or beast,
+clan, release, sigil, level and SOUL SHARDS. The modes are on the right:
+
+| Mode | What it does |
+| ---- | ------------ |
+| TRAINING | A random Hollow at 70% strength. |
+| ARENA | Back-to-back bouts, each 10% stronger; rewards grow with the streak. |
+| THE TOWER | 100 floors. Enemies gain 4% HP and 2% damage a floor. Every 10th floor is THE HOLLOW ALPHA; floor 100 is THE SOVEREIGN. |
+| EVOLUTION | Hollow beasts only, after 5 wins: the trial that makes it an Arrancar. |
+| MASTERY | The third form (below). Opens at Tower floor 20 with a trial against KAZEA. |
+| SHOP | Rerolls and charms (+HP, +SP, +damage) for SOUL SHARDS. |
+| CHARACTER | Clan, weapon release and sigil, each with REROLL. The roll odds are shown. |
+
+`Modes.luau` builds each mode's enemy as a scaled copy.
+
+**Levels.** Each win gives XP, plus the floor number in the Tower. Every 50 XP is a level, and each
+level gives +6 HP, +3% damage and +1 SP (`CombatConfig.Levels`).
+
+**Clan lineage and weapon release** are in `Config.Lineage` and `Lineage.luau`. Both are rolled at
+character creation in the customizer's LINEAGE tab, with 3 free rerolls each, and can be rerolled
+later from CHARACTER. The odds are: Common 60%, Rare 30%, Epic 9%, Legendary 1%.
+- A clan gives a stat bonus.
+- A weapon release replaces the race's Release in combat. It has its own multiplier, number of
+  turns and finisher.
+- A Hollow beast keeps FRENZY, and its rolled release becomes its Arrancar blade.
+
+**Third forms (MASTERY)** are in `CombatConfig.Mastery`. They are original designs:
+
+| Race | Third form | Notes |
+| ---- | ---------- | ----- |
+| Shinigami | BLADE ASCENSION | ×1.8, +10% crit, finisher SKYFALL EDGE |
+| Quincy | STAR SIGILS | A sigil is rolled when it unlocks: AEGIS, COMETS, TIDES, EMBERS, GALES or ZENITH. Each has its own bonus and finisher. |
+| Arrancar (an evolved Hollow) | UNSEALED FORM | ×1.8, heals 10% of damage, finisher VOID MAW |
+
+In battle, MASTERY is its own action next to RELEASE. It needs a full gauge and 40 SP.
+
+**All of this is client-side and is not saved.** Shards, levels, rerolls, Tower floor, evolution and
+mastery reset when the player leaves. Saving needs a server script with DataStoreService. If
+rerolls are ever sold for Robux, Roblox also requires PolicyService checks for paid random items,
+on top of showing the odds.

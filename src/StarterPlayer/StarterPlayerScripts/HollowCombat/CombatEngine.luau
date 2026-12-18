@@ -19,6 +19,7 @@ export type Event = {
 	amount: number?,
 	text: string?,
 	crit: boolean?,
+	mastery: boolean?,
 }
 
 -- Stat bonus (a Hollow beast form's). See Config.HollowForms.
@@ -32,13 +33,26 @@ export type Bonus = {
 	Drain: number?,
 }
 
+-- A release form: the rolled weapon release (2nd form) or a mastery
+-- (3rd form). Name is the menu action; Finisher replaces the race's.
+export type Form = {
+	Name: string,
+	Multiplier: number,
+	Turns: number,
+	Finisher: { Name: string, Damage: { number }, Heal: number? },
+	Sp: number?, -- mastery: SP cost on top of a full gauge
+	Bonus: Bonus?, -- mastery: extra bonus while it lasts
+}
+
 export type Options = {
 	enemy: any?, -- defaults to config.Boss
 	bonus: Bonus?,
+	release: Form?, -- defaults to the race's Release
+	mastery: Form?, -- unlocked 3rd form, if any
 }
 
 export type ActionInfo = {
-	id: string, -- "Strike" | "Skill" | "Guard" | "SpeedStep" | "Release" | "Finisher"
+	id: string, -- "Strike" | "Skill" | "Guard" | "SpeedStep" | "Release" | "Mastery" | "Finisher"
 	name: string,
 	enabled: boolean,
 	reason: string?,
@@ -52,6 +66,10 @@ export type State = typeof(setmetatable(
 		config: any,
 		enemy: any,
 		bonus: Bonus,
+		baseBonus: Bonus,
+		release: Form,
+		mastery: Form?,
+		active: Form?, -- the form in use while released
 		raceId: string,
 		race: any,
 		rng: (number, number) -> number,
@@ -75,6 +93,12 @@ function Engine.new(config: any, raceId: string, rng: (number, number) -> number
 	local p = config.Player
 	local enemy = (options and options.enemy) or config.Boss
 	local bonus: Bonus = (options and options.bonus) or {}
+	local release: Form = (options and options.release) or {
+		Name = race.ReleaseName,
+		Multiplier = p.ReleasedMultiplier,
+		Turns = p.ReleasedTurns,
+		Finisher = race.Finisher,
+	}
 	local maxHp = p.MaxHp + (bonus.Hp or 0)
 	local maxSp = p.MaxSp + (bonus.Sp or 0)
 	local guarded = enemy.PatternGuarded ~= nil
@@ -82,6 +106,10 @@ function Engine.new(config: any, raceId: string, rng: (number, number) -> number
 		config = config,
 		enemy = enemy,
 		bonus = bonus,
+		baseBonus = bonus,
+		release = release,
+		mastery = options and options.mastery,
+		active = nil :: Form?,
 		raceId = if config.Races[raceId] then raceId else "Shinigami",
 		race = race,
 		rng = rng,
@@ -115,12 +143,25 @@ function Engine.actions(self: State): { ActionInfo }
 	add("SpeedStep", cfg.Actions.SpeedStep.Name, cfg.Actions.SpeedStep.Sp, true, nil)
 	add("Guard", cfg.Actions.Guard.Name, 0, true, nil)
 	if self:isReleased() then
-		add("Finisher", self.race.Finisher.Name, 0, true, nil)
+		local active = self.active or self.release
+		add("Finisher", active.Finisher.Name, 0, true, nil)
 	else
 		local full = p.gauge >= cfg.Player.GaugeMax
-		add("Release", self.race.ReleaseName, 0, full, if full then nil else "GAUGE NOT FULL")
+		add("Release", self.release.Name, 0, full, if full then nil else "GAUGE NOT FULL")
+		local mastery = self.mastery
+		if mastery then
+			add("Mastery", mastery.Name, mastery.Sp or 0, full, if full then nil else "GAUGE NOT FULL")
+		end
 	end
 	return list
+end
+
+local function mergeBonus(a: Bonus, b: Bonus): Bonus
+	local out = table.clone(a) :: any
+	for k, v in b :: any do
+		out[k] = (out[k] or 0) + v
+	end
+	return out
 end
 
 local function roll(self: State, range: { number }): number
@@ -153,7 +194,8 @@ end
 local function hitBoss(self: State, events: { Event }, base: number, opts: { finisher: boolean?, pierce: number? })
 	local cfg = self.config
 	local released = self:isReleased()
-	local amount = base * (if released then cfg.Player.ReleasedMultiplier else 1) * (1 + (self.bonus.Power or 0))
+	local active = self.active or self.release
+	local amount = base * (if released then active.Multiplier else 1) * (1 + (self.bonus.Power or 0))
 	local boss = self.boss
 	local crit = chance(self, self.bonus.Crit)
 	if crit then
@@ -246,12 +288,17 @@ function Engine.act(self: State, actionId: string): { Event }
 		addGauge(self, cfg.Player.GaugeOnGuard)
 	elseif actionId == "SpeedStep" then
 		stepping = true
-	elseif actionId == "Release" then
+	elseif actionId == "Release" or actionId == "Mastery" then
+		local form = if actionId == "Mastery" then self.mastery :: Form else self.release
 		p.gauge = 0
-		p.releasedTurns = cfg.Player.ReleasedTurns
-		table.insert(events, { kind = "release", target = "player", text = self.race.ReleaseName })
+		p.releasedTurns = form.Turns
+		self.active = form
+		if form.Bonus then
+			self.bonus = mergeBonus(self.baseBonus, form.Bonus)
+		end
+		table.insert(events, { kind = "release", target = "player", text = form.Name, mastery = actionId == "Mastery" or nil })
 	elseif actionId == "Finisher" then
-		local fin = self.race.Finisher
+		local fin = (self.active or self.release).Finisher
 		hitBoss(self, events, roll(self, fin.Damage), { finisher = true })
 		if fin.Heal then
 			healPlayer(self, events, fin.Heal)
@@ -304,14 +351,18 @@ function Engine.act(self: State, actionId: string): { Event }
 
 	-- End of turn.
 	p.sp = math.min(p.maxSp, p.sp + cfg.Player.SpRegen + (self.bonus.SpRegen or 0))
+	local ended = false
 	if endReleaseNow then
 		p.releasedTurns = 0
-		table.insert(events, { kind = "releaseEnd", target = "player" })
-	elseif p.releasedTurns > 0 and actionId ~= "Release" then
+		ended = true
+	elseif p.releasedTurns > 0 and actionId ~= "Release" and actionId ~= "Mastery" then
 		p.releasedTurns -= 1
-		if p.releasedTurns == 0 then
-			table.insert(events, { kind = "releaseEnd", target = "player" })
-		end
+		ended = p.releasedTurns == 0
+	end
+	if ended then
+		self.active = nil
+		self.bonus = self.baseBonus
+		table.insert(events, { kind = "releaseEnd", target = "player" })
 	end
 	pickNextMove(self)
 	self.turn += 1

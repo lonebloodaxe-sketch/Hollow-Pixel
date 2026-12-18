@@ -2,11 +2,13 @@
   <Item class="LocalScript" referent="0">
     <Properties>
       <string name="Name">HollowCombat</string>
-      <string name="Source"><![CDATA[-- Hollow Pixel: turn-based combat prototype.
--- "First Encounter" against THE SOVEREIGN, then wild Hollows (NEXT HOLLOW).
--- A Hollow player fights as its beast form; after enough wild wins it can
--- take the EVOLUTION TRIAL, and winning it makes it an Arrancar for good
--- and opens the human customizer (Customize in "evolve" mode).
+      <string name="Source"><![CDATA[-- Hollow Pixel: the game after the intro.
+-- KAZEA's tutorial (dialogue and a guided fight), then the main menu:
+-- TRAINING, ARENA, TOWER (100 floors), MASTERY (third forms), SHOP,
+-- CHARACTER (lineage rerolls) and, for a Hollow, EVOLUTION.
+-- A Hollow player fights as its beast form; after enough wins it can take
+-- the EVOLUTION TRIAL, and winning it makes it an Arrancar for good and
+-- opens the human customizer (Customize in "evolve" mode).
 -- Starts after the intro (player attribute IntroFinished) and uses the race
 -- and the character (or Hollow beast form) picked there. The rules live in CombatEngine (pure Luau),
 -- numbers in CombatConfig; this script is only the screen and playback.
@@ -27,6 +29,10 @@ local Stage = require(introFolder:WaitForChild("Stage"))
 local Battle = require(introFolder:WaitForChild("Battle"))
 local Character = require(introFolder:WaitForChild("Character"))
 local Customize = require(introFolder:WaitForChild("Customize"))
+local Lineage = require(introFolder:WaitForChild("Lineage"))
+local Session = require(introFolder:WaitForChild("Session"))
+local Modes = require(script:WaitForChild("Modes"))
+local Menu = require(script:WaitForChild("Menu"))
 
 local P = Config.Palette
 local C = Config.SpriteColors
@@ -66,24 +72,83 @@ local aura: Color3 = race.Accent
 -- A Hollow fights as its beast form until it evolves; the form's bonus
 -- stays after. Evolution and wild wins are client-side for this session.
 local form = if race.Id == "Hollow" then Character.form(look) else nil
-local evolved = form ~= nil and player:GetAttribute("Evolved") == true
-local wildWins = 0
+local evolved = form ~= nil and Session.evolved
 local function rulesId(): string
 	return if evolved then "Arrancar" else race.Id
 end
 local raceRules = CombatConfig.Races[rulesId()]
 local Evolution = CombatConfig.Evolution
 
--- Wild Hollows that have art (the rest wait for theirs).
-local function drawnHollows(): { any }
-	local list = {}
-	for _, h in CombatConfig.Hollows do
-		local id = Config.Images[h.Image]
-		if id and id ~= "" then
-			table.insert(list, h)
+-- Everything that shapes the player in a fight: Hollow form, clan and
+-- shop charm bonuses, the rolled weapon release and the unlocked mastery.
+local function charmBonus(): { [string]: number }
+	local out: { [string]: number } = {}
+	for _, item in CombatConfig.Shop do
+		local n = Session.charms[item.Id] or 0
+		if item.Bonus and n > 0 then
+			for k, v in item.Bonus do
+				out[k] = (out[k] or 0) + v * n
+			end
 		end
 	end
-	return list
+	return out
+end
+
+local function levelBonus(): { [string]: number }
+	local out: { [string]: number } = {}
+	for k, v in CombatConfig.Levels.PerLevel do
+		out[k] = v * (Session.level - 1)
+	end
+	return out
+end
+
+local function fighterBonus(): any
+	local clan = Lineage.find("clan", look.clan)
+	return Lineage.mergeBonus(form and form.Bonus, clan and clan.Bonus, charmBonus(), levelBonus())
+end
+
+-- A Hollow beast keeps FRENZY; the rolled release is its Arrancar blade's.
+local function releaseForm(): any?
+	if form and not evolved then
+		return nil
+	end
+	local r = Lineage.find("release", look.release)
+	if not r then
+		return nil
+	end
+	return { Name = r.Name, Multiplier = r.Multiplier, Turns = r.Turns, Finisher = r.Finisher }
+end
+
+local function sigilById(id: string?): any?
+	for _, sg in CombatConfig.Mastery.Sigils do
+		if sg.Id == id then
+			return sg
+		end
+	end
+	return nil
+end
+
+-- Which third form this character has: nil for an unevolved Hollow.
+local function masteryKey(): string?
+	if race.Id == "Hollow" then
+		return if evolved then "Arrancar" else nil
+	end
+	return race.Id
+end
+
+local function masteryForm(): any?
+	local key = masteryKey()
+	if not Session.masteryUnlocked or not key then
+		return nil
+	end
+	local m = (CombatConfig.Mastery.Forms :: any)[key]
+	local f = { Name = m.Name, Multiplier = m.Multiplier, Turns = m.Turns, Sp = m.Sp, Bonus = m.Bonus, Finisher = m.Finisher }
+	local sigil = sigilById(Session.sigil)
+	if race.Id == "Quincy" and sigil then
+		f.Bonus = sigil.Bonus
+		f.Finisher = sigil.Finisher
+	end
+	return f
 end
 
 local function setCoreGui(enabled: boolean)
@@ -117,17 +182,26 @@ local function setBar(track: Frame, value: number, max: number)
 	Pixel.tween(fill, 0.3, { Size = UDim2.fromScale(math.clamp(value / max, 0, 1), 1) })
 end
 
-local function runEncounter(enemy: any): string
-	local isBoss = enemy == CombatConfig.Boss
-	local isTrial = enemy == Evolution.Boss
-	local isWild = not isBoss and not isTrial
+type EncounterOptions = {
+	title: string?,
+	tutorial: boolean?, -- KAZEA's tips during the fight
+	win: { { string } }, -- end card buttons: { label, id }
+	lose: { { string } },
+	winText: string?,
+	-- Called once the fight is decided; returns lines for the end card
+	-- (rewards, progress).
+	onResult: ((string) -> { string })?,
+}
+
+local function runEncounter(enemy: any, opts: EncounterOptions): (string, string)
+	local isBoss = (enemy.Source or enemy) == CombatConfig.Boss
 	setCoreGui(false)
 	local stage = Stage.new("HollowCombat", 900)
 	stage.skipButton.Visible = false
 	stage:setCinematic(false)
 	local state = Engine.new(CombatConfig, rulesId(), function(a, b)
 		return math.random(a, b)
-	end, { enemy = enemy, bonus = if form then form.Bonus else nil })
+	end, { enemy = enemy, bonus = fighterBonus(), release = releaseForm(), mastery = masteryForm() })
 
 	local scene = stage:newScene(P.Black)
 	Battle.buildRuins(scene)
@@ -166,7 +240,7 @@ local function runEncounter(enemy: any): string
 
 	local boss: GuiObject
 	if isBoss then
-		boss = Stage.character("Sovereign", { face = "left" })
+		boss = Stage.character("Sovereign", { face = "left", tint = enemy.Tint })
 		Stage.placeCharacter(boss, scene, Vector2.new(0.5, 1), bossPos, 0.42, 7)
 	else
 		local beast = Character.beast(enemy.Image, "left", enemy.Tint)
@@ -199,12 +273,21 @@ local function runEncounter(enemy: any): string
 	Stage.label(intentPanel, "NEXT", UDim2.fromScale(0.04, 0.12), UDim2.fromScale(0.3, 0.26), P.Bone, 13)
 	local intentText = Stage.label(intentPanel, "", UDim2.fromScale(0.04, 0.52), UDim2.fromScale(0.92, 0.3), P.White, 13)
 
-	local log = Stage.label(scene, if isBoss then CombatConfig.EncounterTitle elseif isTrial then "EVOLUTION TRIAL" else "WILD HOLLOW", UDim2.fromScale(0.5, 0.17), UDim2.fromScale(0.7, 0.035), P.White, 14)
+	local log = Stage.label(scene, opts.title or "WILD HOLLOW", UDim2.fromScale(0.5, 0.17), UDim2.fromScale(0.7, 0.035), P.White, 14)
 	log.AnchorPoint = Vector2.new(0.5, 0)
 	log.TextXAlignment = Enum.TextXAlignment.Center
 	local logStroke = Instance.new("UIStroke")
 	logStroke.Thickness = 2
 	logStroke.Parent = log
+
+	-- Tutorial: KAZEA's tip for the current situation, under the log.
+	local tip = Stage.label(scene, "", UDim2.fromScale(0.5, 0.225), UDim2.fromScale(0.8, 0.026), P.Gold, 14)
+	tip.AnchorPoint = Vector2.new(0.5, 0)
+	tip.TextXAlignment = Enum.TextXAlignment.Center
+	local tipStroke = Instance.new("UIStroke")
+	tipStroke.Thickness = 2
+	tipStroke.Parent = tip
+	tip.Visible = opts.tutorial == true
 
 	-- Bottom command panel.
 	local command = Stage.panel(scene, UDim2.fromScale(0.03, 0.72), UDim2.fromScale(0.94, 0.24), 12)
@@ -214,7 +297,7 @@ local function runEncounter(enemy: any): string
 	local hpBar = bar(command, UDim2.fromScale(0.08, 0.27), UDim2.fromScale(0.26, 0.08), P.Blood, 13)
 	Stage.label(command, "SP", UDim2.fromScale(0.02, 0.42), UDim2.fromScale(0.05, 0.1), P.Bone, 13)
 	local spBar = bar(command, UDim2.fromScale(0.08, 0.43), UDim2.fromScale(0.26, 0.08), P.Spirit, 13)
-	local gaugeLabel = Stage.label(command, raceRules.ReleaseName, UDim2.fromScale(0.02, 0.58), UDim2.fromScale(0.3, 0.1), P.Crimson, 13)
+	local gaugeLabel = Stage.label(command, state.release.Name, UDim2.fromScale(0.02, 0.58), UDim2.fromScale(0.3, 0.1), P.Crimson, 13)
 	local gaugeBar = bar(command, UDim2.fromScale(0.02, 0.72), UDim2.fromScale(0.32, 0.1), P.Crimson, 13)
 	local numbers = Stage.label(command, "", UDim2.fromScale(0.02, 0.86), UDim2.fromScale(0.32, 0.08), P.Bone, 13)
 
@@ -238,10 +321,29 @@ local function runEncounter(enemy: any): string
 		local p = state.player
 		setBar(hpBar, p.hp, p.maxHp)
 		setBar(spBar, p.sp, p.maxSp)
-		setBar(gaugeBar, if state:isReleased() then p.releasedTurns else p.gauge, if state:isReleased() then CombatConfig.Player.ReleasedTurns else CombatConfig.Player.GaugeMax)
-		gaugeLabel.Text = if state:isReleased() then raceRules.ReleaseName .. " " .. p.releasedTurns .. " TURNS" else raceRules.ReleaseName .. " GAUGE"
+		local active = state.active or state.release
+		setBar(gaugeBar, if state:isReleased() then p.releasedTurns else p.gauge, if state:isReleased() then active.Turns else CombatConfig.Player.GaugeMax)
+		gaugeLabel.Text = if state:isReleased() then active.Name .. " " .. p.releasedTurns .. " TURNS" else "RELEASE GAUGE"
 		numbers.Text = string.format("HP %d/%d  SP %d/%d", p.hp, p.maxHp, p.sp, p.maxSp)
 		setBar(bossHp, state.boss.hp, state.boss.maxHp)
+		if opts.tutorial then
+			local move = state.enemy.Moves[state.boss.nextMove]
+			local text
+			if state:isReleased() then
+				text = "RELEASED. FINISH IT WITH " .. (state.active or state.release).Finisher.Name .. "!"
+			elseif p.gauge >= CombatConfig.Player.GaugeMax then
+				text = "YOUR GAUGE IS FULL. USE " .. state.release.Name .. "!"
+			elseif move.Damage and move.Damage[1] >= 12 and p.sp >= CombatConfig.Actions.SpeedStep.Sp then
+				text = "IT'S WINDING UP. SPEED STEP TO DODGE AND COUNTER."
+			elseif p.sp < raceRules.Skill.Sp then
+				text = "LOW ON SP? GUARD TO RECOVER IT."
+			elseif state.turn == 1 then
+				text = "STRIKE IT. EVERY HIT FILLS YOUR GAUGE."
+			else
+				text = "YOUR SKILL HITS HARDER. IT COSTS " .. raceRules.Skill.Sp .. " SP."
+			end
+			tip.Text = "KAZEA: " .. text
+		end
 		guardTag.Visible = state.boss.guarded
 		guardRing.Visible = state.boss.guarded
 		intentText.Text = state:intent()
@@ -254,7 +356,7 @@ local function runEncounter(enemy: any): string
 				slot.enabled = a.enabled
 				slot.button.Visible = true
 				slot.button.Text = if a.sp > 0 then a.name .. " " .. a.sp else a.name
-				slot.button.TextColor3 = if a.enabled then (if a.id == "Release" or a.id == "Finisher" then P.Crimson else P.White) else Color3.fromRGB(90, 90, 100)
+				slot.button.TextColor3 = if a.enabled then (if a.id == "Mastery" then P.Gold elseif a.id == "Release" or a.id == "Finisher" then P.Crimson else P.White) else Color3.fromRGB(90, 90, 100)
 			else
 				slot.id = nil
 				slot.enabled = false
@@ -314,6 +416,7 @@ local function runEncounter(enemy: any): string
 	end
 
 	local currentAction: string? = nil
+	local lastForm = state.release.Name
 
 	-- The effect for the action being played.
 	local function playerFx(): any
@@ -371,15 +474,24 @@ local function runEncounter(enemy: any): string
 				task.wait(0.35)
 				playerSprite.Visible = true
 			elseif e.kind == "release" then
+				lastForm = e.text or lastForm
+				local color = if e.mastery then P.Gold else P.Crimson
 				stage:playSound(Config.Sounds.Release, 0.9)
-				stage:flash(P.Crimson, 0.03, 0.08, 0.4)
-				stage:shake(0.6, 14)
+				stage:flash(if e.mastery then P.White else P.Crimson, 0.03, 0.08, if e.mastery then 0.7 else 0.4)
+				stage:shake(if e.mastery then 0.9 else 0.6, if e.mastery then 20 else 14)
 				buildPlayerSprite(true)
-				stage:shockwave(scene, playerHit, P.Crimson, 0.05, 0.9, 0.5)
-				stage:particles(scene, 1.5, P.Crimson, 40, 6, Rect.new(0.2, 0.4, 0.32, 0.66))
+				stage:shockwave(scene, playerHit, color, 0.05, if e.mastery then 1.4 else 0.9, 0.5)
+				stage:particles(scene, 1.5, color, if e.mastery then 70 else 40, 6, Rect.new(0.2, 0.4, 0.32, 0.66))
+				if e.mastery then
+					local key = masteryKey()
+					local m = key and (CombatConfig.Mastery.Forms :: any)[key]
+					if m then
+						log.Text = "THIRD FORM: " .. m.Title
+					end
+				end
 			elseif e.kind == "releaseEnd" then
 				buildPlayerSprite(false)
-				log.Text = raceRules.ReleaseName .. " FADES"
+				log.Text = lastForm .. " FADES"
 			elseif e.kind == "guardBroken" then
 				stage:playSound(Config.Sounds.Impact, 1)
 				stage:flash(P.White, 0.02, 0.1, 0.5)
@@ -481,41 +593,22 @@ local function runEncounter(enemy: any): string
 	veil.ZIndex = 20
 	veil.Parent = scene
 	Pixel.tween(veil, 0.6, { BackgroundTransparency = 0.25 })
-	local headline = Stage.label(scene, if result == "win" then (enemy.DefeatText or enemy.Name .. " FALLS") else "YOU FALL IN THE RAIN", UDim2.fromScale(0.5, 0.4), UDim2.fromScale(0.8, 0.07), if result == "win" then P.Gold else P.Crimson, 21)
+	local headline = Stage.label(scene, if result == "win" then (opts.winText or enemy.DefeatText or enemy.Name .. " FALLS") else "YOU FALL IN THE RAIN", UDim2.fromScale(0.5, 0.36), UDim2.fromScale(0.8, 0.07), if result == "win" then P.Gold else P.Crimson, 21)
 	headline.AnchorPoint = Vector2.new(0.5, 0.5)
 	headline.TextXAlignment = Enum.TextXAlignment.Center
+	local notes = if opts.onResult then opts.onResult(result :: string) else {}
+	for i, line in notes do
+		local l = Stage.label(scene, line, UDim2.fromScale(0.5, 0.42 + (i - 1) * 0.04), UDim2.fromScale(0.7, 0.026), P.Bone, 21)
+		l.AnchorPoint = Vector2.new(0.5, 0.5)
+		l.TextXAlignment = Enum.TextXAlignment.Center
+	end
 
 	local choice: string? = nil
 	local buttons: { { b: TextButton, s: UIStroke, id: string } } = {}
-	local labels: { { string } }
-	if result ~= "win" then
-		labels = { { "RETRY", "retry" }, { "CLOSE", "close" } }
-	elseif isTrial then
-		headline.Text = "YOU EVOLVE INTO AN " .. (race.Evolution or "ARRANCAR")
-		labels = { { "CONTINUE", "evolve" } }
-	else
-		labels = {}
-		if form and not evolved and isWild then
-			wildWins += 1
-		end
-		if form and not evolved then
-			-- Progress toward the evolution trial.
-			local ready = wildWins >= Evolution.WinsNeeded
-			local progress = Stage.label(scene, if ready then "THE ALPHA CAN SMELL YOU NOW" else string.format("HOLLOWS DEVOURED %d/%d", wildWins, Evolution.WinsNeeded), UDim2.fromScale(0.5, 0.47), UDim2.fromScale(0.6, 0.03), P.Crimson, 21)
-			progress.AnchorPoint = Vector2.new(0.5, 0.5)
-			progress.TextXAlignment = Enum.TextXAlignment.Center
-			if ready then
-				table.insert(labels, { "EVOLUTION TRIAL", "trial" })
-			end
-		end
-		if #drawnHollows() > 0 then
-			table.insert(labels, { "NEXT HOLLOW", "next" })
-		end
-		table.insert(labels, { "CLOSE", "close" })
-	end
+	local labels = if result == "win" then opts.win else opts.lose
 	for i, item in labels do
 		local x = 0.5 + (i - (#labels + 1) / 2) * 0.22
-		local b, s = Stage.button(scene, item[1], UDim2.fromScale(x, 0.56), UDim2.fromScale(0.18, 0.07), 21)
+		local b, s = Stage.button(scene, item[1], UDim2.fromScale(x, 0.62), UDim2.fromScale(0.2, 0.07), 21)
 		b.AnchorPoint = Vector2.new(0.5, 0.5)
 		b.Activated:Connect(function()
 			choice = item[2]
@@ -544,7 +637,105 @@ local function runEncounter(enemy: any): string
 	end
 	stage:destroy()
 	setCoreGui(true)
-	return choice :: string
+	return result :: string, choice :: string
+end
+
+---------------------------------------------------------------------------
+-- The game: tutorial, then the main menu
+---------------------------------------------------------------------------
+
+local function saveAttributes()
+	-- Client-side only, like the rest of the selection. Nothing is saved.
+	player:SetAttribute("Evolved", evolved)
+	player:SetAttribute("Customization", HttpService:JSONEncode({
+		race = race.Id,
+		evolved = evolved,
+		look = look,
+		appearance = Character.describe(look, race.Id),
+	}))
+end
+
+-- Wins as an unevolved Hollow count toward its evolution trial.
+local function countWin(enemy: any)
+	local source = enemy.Source or enemy
+	if form and not evolved and source ~= Evolution.Boss and source ~= CombatConfig.Mastery.Trial then
+		Session.wildWins += 1
+	end
+end
+
+local function rewardLines(amount: number, bonusXp: number?): { string }
+	Session.shards += amount
+	local lines = { string.format("+%d SOUL SHARDS  (%d)", amount, Session.shards) }
+	local L = CombatConfig.Levels
+	local gained = L.XpPerWin + (bonusXp or 0)
+	Session.xp += gained
+	local before = Session.level
+	while Session.xp >= L.XpPerLevel and Session.level < L.Max do
+		Session.xp -= L.XpPerLevel
+		Session.level += 1
+	end
+	if Session.level > before then
+		table.insert(lines, string.format("+%d XP. LEVEL UP: %d", gained, Session.level))
+	else
+		table.insert(lines, string.format("+%d XP  (LEVEL %d, %d/%d)", gained, Session.level, Session.xp, L.XpPerLevel))
+	end
+	if form and not evolved then
+		local need = Evolution.WinsNeeded
+		table.insert(lines, if Session.wildWins >= need then "THE ALPHA CAN SMELL YOU NOW" else string.format("HOLLOWS DEVOURED %d/%d", Session.wildWins, need))
+	end
+	return lines
+end
+
+local function fight(enemy: any, title: string, reward: number, win: { { string } }, lose: { { string } }, tutorial: boolean?, bonusXp: number?): (string, string)
+	return runEncounter(enemy, {
+		title = title,
+		tutorial = tutorial,
+		win = win,
+		lose = lose,
+		onResult = function(result)
+			if result ~= "win" then
+				return {}
+			end
+			countWin(enemy)
+			return rewardLines(reward, bonusXp)
+		end,
+	})
+end
+
+local function playTraining()
+	while true do
+		local _, choice = fight(Modes.training(), "TRAINING", CombatConfig.Modes.Training.Reward, { { "AGAIN", "again" }, { "MENU", "menu" } }, { { "AGAIN", "again" }, { "MENU", "menu" } })
+		if choice ~= "again" then
+			return
+		end
+	end
+end
+
+local function playArena()
+	local streak = 0
+	while true do
+		local result, choice = fight(Modes.arena(streak), "ARENA", Modes.arenaReward(streak), { { "NEXT BOUT", "next" }, { "LEAVE", "menu" } }, { { "MENU", "menu" } })
+		if result == "win" then
+			streak += 1
+			Session.arenaBest = math.max(Session.arenaBest, streak)
+		end
+		if choice ~= "next" then
+			return
+		end
+	end
+end
+
+local function playTower()
+	while Session.towerFloor <= CombatConfig.Modes.Tower.Floors do
+		local floor = Session.towerFloor
+		local result, choice = fight(Modes.tower(floor), "THE TOWER", Modes.towerReward(floor), { { "NEXT FLOOR", "next" }, { "MENU", "menu" } }, { { "RETRY", "next" }, { "MENU", "menu" } }, nil, floor)
+		if result == "win" then
+			Session.towerFloor = floor + 1
+		end
+		if choice ~= "next" or Session.towerFloor > CombatConfig.Modes.Tower.Floors then
+			return
+		end
+	end
 end
 
 -- A Hollow that beat its trial becomes an Arrancar for good: create its
@@ -564,61 +755,140 @@ local function evolve()
 	stage:destroy()
 	setCoreGui(true)
 	if ok and result and result.look then
-		local formIndex = look.form
+		local keep = look
 		look = Character.sanitize(result.look, race.Id)
-		look.form = formIndex
+		look.form, look.clan, look.release = keep.form, keep.clan, keep.release
 	elseif not ok then
 		warn("[HollowCombat] evolution customizer failed:", result)
 	end
 	evolved = true
+	Session.evolved = true
 	raceRules = CombatConfig.Races[rulesId()]
-	-- Client-side only, like the rest of the selection. Nothing is saved.
-	player:SetAttribute("Evolved", true)
-	player:SetAttribute("Customization", HttpService:JSONEncode({
-		race = race.Id,
-		evolved = true,
-		look = look,
-		appearance = Character.describe(look, race.Id),
-	}))
+	saveAttributes()
 end
 
--- Retry, next-Hollow and evolution loops; any error closes the screen so the player
--- is never stuck.
-task.spawn(function()
-	local enemy = CombatConfig.Boss
+local function playEvolution()
+	local result = fight(Evolution.Boss, "EVOLUTION TRIAL", CombatConfig.Modes.TrialReward, { { "CONTINUE", "evolve" } }, { { "MENU", "menu" } })
+	if result == "win" then
+		evolve()
+	end
+end
+
+local function rollSigil(): any
+	local total = 0
+	for _, sg in CombatConfig.Mastery.Sigils do
+		total += sg.Weight
+	end
+	local r = math.random() * total
+	for _, sg in CombatConfig.Mastery.Sigils do
+		r -= sg.Weight
+		if r < 0 then
+			return sg
+		end
+	end
+	return CombatConfig.Mastery.Sigils[1]
+end
+
+local function playMasteryTrial()
+	local result = fight(CombatConfig.Mastery.Trial, "MASTERY TRIAL", CombatConfig.Modes.TrialReward, { { "CONTINUE", "menu" } }, { { "MENU", "menu" } })
+	if result == "win" then
+		Session.masteryUnlocked = true
+		if race.Id == "Quincy" and not Session.sigil then
+			Session.sigil = rollSigil().Id
+		end
+		local key = masteryKey()
+		local m = key and (CombatConfig.Mastery.Forms :: any)[key]
+		if m then
+			local sigil = sigilById(Session.sigil)
+			Menu.dialogue({
+				"YOU'VE EARNED IT.",
+				"YOUR THIRD FORM: " .. m.Title .. ".",
+				if race.Id == "Quincy" and sigil then "THE STARS CHOSE YOUR SIGIL: " .. sigil.Name .. "." else m.Text .. ".",
+				"USE IT WHEN YOUR GAUGE IS FULL. IT COSTS " .. m.Sp .. " SP.",
+			})
+		end
+	end
+end
+
+local function playTutorial()
+	local t = CombatConfig.Tutorial
+	Menu.dialogue(t.Intro)
 	while true do
-		local ok, choice = pcall(runEncounter, enemy)
-		if not ok then
-			warn("[HollowCombat] encounter failed, closing:", choice)
-			local gui = player.PlayerGui:FindFirstChild("HollowCombat")
+		local result = runEncounter(Modes.tutorial(), {
+			title = "TUTORIAL",
+			tutorial = true,
+			win = { { "CONTINUE", "done" } },
+			lose = { { "TRY AGAIN", "retry" } },
+			onResult = function(r)
+				if r == "win" then
+					return rewardLines(t.Reward)
+				end
+				return { "KAZEA: GET UP. AGAIN." }
+			end,
+		})
+		if result == "win" then
+			break
+		end
+	end
+	Menu.dialogue(t.Outro)
+	Session.tutorialDone = true
+end
+
+-- What the menu needs to draw and do.
+local ctx = {
+	race = function()
+		return race
+	end,
+	look = function()
+		return look
+	end,
+	form = function()
+		return form
+	end,
+	evolved = function()
+		return evolved
+	end,
+	masteryKey = masteryKey,
+	sigil = function()
+		return sigilById(Session.sigil)
+	end,
+	rollSigil = function()
+		Session.sigil = rollSigil().Id
+		return sigilById(Session.sigil)
+	end,
+	saveAttributes = saveAttributes,
+}
+
+-- Any error closes the screen so the player is never stuck.
+task.spawn(function()
+	local ok, err = pcall(function()
+		if not Session.tutorialDone then
+			playTutorial()
+		end
+		while true do
+			local choice = Menu.run(ctx)
+			if choice == "training" then
+				playTraining()
+			elseif choice == "arena" then
+				playArena()
+			elseif choice == "tower" then
+				playTower()
+			elseif choice == "evolution" then
+				playEvolution()
+			elseif choice == "mastery" then
+				playMasteryTrial()
+			end
+		end
+	end)
+	if not ok then
+		warn("[HollowCombat] closing after an error:", err)
+		for _, name in { "HollowCombat", "HollowMenu", "HollowEvolve" } do
+			local gui = player.PlayerGui:FindFirstChild(name)
 			if gui then
 				gui:Destroy()
 			end
-			setCoreGui(true)
-			return
 		end
-		if choice == "trial" then
-			enemy = Evolution.Boss
-		elseif choice == "evolve" then
-			local evolvedOk = pcall(evolve)
-			if not evolvedOk then
-				return
-			end
-			enemy = CombatConfig.Boss
-			local pool = drawnHollows()
-			if #pool > 0 then
-				enemy = pool[math.random(1, #pool)]
-			end
-		elseif choice == "next" then
-			local pool = drawnHollows()
-			local pick = pool[math.random(1, #pool)]
-			if pick == enemy and #pool > 1 then
-				pick = pool[(table.find(pool, pick) :: number) % #pool + 1]
-			end
-			enemy = pick
-		elseif choice ~= "retry" then
-			return
-		end
+		setCoreGui(true)
 	end
 end)
 ]]></string>
@@ -809,6 +1079,129 @@ CombatConfig.Hollows = {
 	hollow("Bat", "HOLLOW BAT", 120, { "SCREECHES", "BITE", 10, 14 }, { "DIVES FROM ABOVE", "SONIC SHRIEK", 20, 24 }, { "HANGS IN THE DARK", "ROOST" }),
 }
 
+-- Third forms ("MASTERY" page in the menu). Each race's top form, with
+-- original names. Unlocks after the Tower reaches RequireFloor and the
+-- MASTERY TRIAL is won. A Hollow must evolve first (Arrancar form).
+-- In battle it is its own action next to the release: a full gauge plus
+-- Sp. Multiplier and Turns while it lasts, plus Bonus, and its Finisher.
+CombatConfig.Mastery = {
+	RequireFloor = 20,
+	Forms = {
+		Shinigami = {
+			Title = "BLADE ASCENSION",
+			Name = "ASCENSION",
+			Text = "THE BLADE'S TRUE NAME, SPOKEN ALOUD",
+			Multiplier = 1.8,
+			Turns = 3,
+			Sp = 40,
+			Bonus = { Crit = 0.1 },
+			Finisher = { Name = "SKYFALL EDGE", Damage = { 64, 74 } },
+		},
+		Arrancar = {
+			Title = "UNSEALED FORM",
+			Name = "UNSEAL",
+			Text = "THE BEAST SEALED IN THE BLADE, SET FREE",
+			Multiplier = 1.8,
+			Turns = 3,
+			Sp = 40,
+			Bonus = { Drain = 0.1 },
+			Finisher = { Name = "VOID MAW", Damage = { 62, 72 } },
+		},
+		Quincy = {
+			Title = "STAR SIGILS",
+			Name = "SIGIL",
+			Text = "A SIGIL OF LIGHT BURNED INTO THE SOUL",
+			Multiplier = 1.75,
+			Turns = 3,
+			Sp = 40,
+			-- Bonus and Finisher come from the rolled sigil (Sigils below).
+			Finisher = { Name = "STARFALL", Damage = { 60, 70 } },
+		},
+	},
+	-- A Quincy rolls one sigil when mastery unlocks (rerollable in the Shop).
+	Sigils = {
+		{ Id = "Aegis", Name = "SIGIL OF AEGIS", Rarity = "Rare", Weight = 22, Bonus = { Evade = 0.25 }, Text = "+25% EVADE", Finisher = { Name = "HALO BULWARK", Damage = { 58, 66 } } },
+		{ Id = "Comet", Name = "SIGIL OF COMETS", Rarity = "Rare", Weight = 22, Bonus = { Power = 0.2 }, Text = "+20% DAMAGE", Finisher = { Name = "COMET RAIN", Damage = { 60, 70 } } },
+		{ Id = "Tide", Name = "SIGIL OF TIDES", Rarity = "Rare", Weight = 22, Bonus = { Drain = 0.2 }, Text = "HEALS 20% OF DAMAGE", Finisher = { Name = "RISING TIDE", Damage = { 58, 66 } } },
+		{ Id = "Ember", Name = "SIGIL OF EMBERS", Rarity = "Epic", Weight = 15, Bonus = { Crit = 0.25 }, Text = "+25% CRIT", Finisher = { Name = "EMBER CROWN", Damage = { 62, 72 } } },
+		{ Id = "Gale", Name = "SIGIL OF GALES", Rarity = "Epic", Weight = 15, Bonus = { SpRegen = 6, Evade = 0.1 }, Text = "+6 SP A TURN, +10% EVADE", Finisher = { Name = "GALE SPIRAL", Damage = { 60, 68 } } },
+		{ Id = "Zenith", Name = "SIGIL OF ZENITH", Rarity = "Legendary", Weight = 4, Bonus = { Power = 0.3, Crit = 0.15 }, Text = "+30% DAMAGE, +15% CRIT", Finisher = { Name = "ZENITH LANCE", Damage = { 70, 80 } } },
+	},
+	-- The trial: KAZEA tests you (the opening's hero, mirrored to face you).
+	Trial = {
+		Id = "KazeaTrial",
+		Name = "KAZEA",
+		Image = "Reaper",
+		MaxHp = 300,
+		Fx = { kind = "shot", image = "FxCrescent", size = 0.3 },
+		Moves = {
+			Cut = { Intent = "STEADIES HIS BLADE", Name = "STORM CUT", Damage = { 14, 18 } },
+			Step = { Intent = "VANISHES IN THE RAIN", Name = "FLASH CUT", Damage = { 18, 22 } },
+			Focus = { Intent = "CLOSES HIS EYES", Name = "STILL STORM", Charge = true },
+			Crescent = { Intent = "RAISES HIS BLADE HIGH", Name = "CRIMSON CRESCENT", Damage = { 28, 34 } },
+		},
+		Pattern = { "Cut", "Step", "Cut", "Focus", "Crescent" },
+		DefeatText = "KAZEA LOWERS HIS BLADE",
+	},
+}
+
+-- Player level (this session): every win gives XpPerWin XP, plus the
+-- floor number in the Tower; every XpPerLevel XP is a level. Each level
+-- adds PerLevel. A first-pass balance: simulated climbs with a
+-- mechanics-aware bot clear most floors at the level a straight climb
+-- reaches, with boss floors (every 10th) the walls before MASTERY.
+CombatConfig.Levels = {
+	XpPerWin = 20,
+	XpPerLevel = 50,
+	PerLevel = { Hp = 6, Power = 0.03, Sp = 1 },
+	Max = 100,
+}
+
+-- Main menu modes. Rewards are SOUL SHARDS (client-side, this session).
+CombatConfig.Modes = {
+	Training = { Strength = 0.7, Reward = 5 },
+	Arena = { StrengthPerWin = 0.1, Reward = 15, RewardPerStreak = 5 },
+	Tower = {
+		Floors = 100,
+		HpPerFloor = 0.04, -- +4% enemy HP each floor
+		DamagePerFloor = 0.02, -- +2% enemy damage each floor
+		BossEvery = 10, -- every 10th floor: THE HOLLOW ALPHA
+		BossHp = 0.8, -- boss floors: share of the scaled HP
+		Reward = 10,
+		RewardPerFloor = 1,
+	},
+	TrialReward = 50,
+}
+
+-- Tutorial (KAZEA teaches the basics, then a guided fight).
+CombatConfig.Tutorial = {
+	Enemy = "Wolf", -- an Id from CombatConfig.Hollows
+	Strength = 0.6,
+	Reward = 20,
+	Intro = {
+		"SO YOU SURVIVED THE STORM. GOOD.",
+		"I AM KAZEA. LISTEN, AND YOU MIGHT LIVE THROUGH THE NEXT ONE.",
+		"EVERY FIGHT IS TURNS. YOU ACT, THEN YOUR ENEMY DOES WHAT IT WARNED YOU IT WOULD DO.",
+		"WATCH THE NEXT PANEL. IT TELLS YOU THE ENEMY'S NEXT MOVE.",
+		"A WEAK HOLLOW IS NEARBY. SHOW ME WHAT YOU'VE GOT.",
+	},
+	Outro = {
+		"NOT BAD.",
+		"TRAIN, FIGHT IN THE ARENA, CLIMB THE TOWER. GROW STRONG ENOUGH AND YOUR THIRD FORM WILL ANSWER.",
+		"WHEN YOU REACH FLOOR 20, COME FIND ME. I'LL TEST YOU MYSELF.",
+	},
+}
+
+-- Shop (SOUL SHARDS). Max: how many can be owned or bought this session.
+CombatConfig.Shop = {
+	{ Id = "ClanReroll", Name = "LINEAGE REROLL", Text = "ONE MORE CLAN ROLL", Price = 60 },
+	{ Id = "ReleaseReroll", Name = "RELEASE REROLL", Text = "ONE MORE WEAPON RELEASE ROLL", Price = 60 },
+	{ Id = "SigilReroll", Name = "SIGIL REROLL", Text = "QUINCY: ONE MORE SIGIL ROLL", Price = 80 },
+	{ Id = "Vitality", Name = "VITALITY CHARM", Text = "+10 MAX HP", Price = 100, Max = 5, Bonus = { Hp = 10 } },
+	{ Id = "Focus", Name = "FOCUS CHARM", Text = "+5 MAX SP", Price = 100, Max = 5, Bonus = { Sp = 5 } },
+	{ Id = "Edge", Name = "EDGE CHARM", Text = "+5% DAMAGE", Price = 150, Max = 3, Bonus = { Power = 0.05 } },
+}
+
 return CombatConfig
 ]]></string>
       </Properties>
@@ -837,6 +1230,7 @@ export type Event = {
 	amount: number?,
 	text: string?,
 	crit: boolean?,
+	mastery: boolean?,
 }
 
 -- Stat bonus (a Hollow beast form's). See Config.HollowForms.
@@ -850,13 +1244,26 @@ export type Bonus = {
 	Drain: number?,
 }
 
+-- A release form: the rolled weapon release (2nd form) or a mastery
+-- (3rd form). Name is the menu action; Finisher replaces the race's.
+export type Form = {
+	Name: string,
+	Multiplier: number,
+	Turns: number,
+	Finisher: { Name: string, Damage: { number }, Heal: number? },
+	Sp: number?, -- mastery: SP cost on top of a full gauge
+	Bonus: Bonus?, -- mastery: extra bonus while it lasts
+}
+
 export type Options = {
 	enemy: any?, -- defaults to config.Boss
 	bonus: Bonus?,
+	release: Form?, -- defaults to the race's Release
+	mastery: Form?, -- unlocked 3rd form, if any
 }
 
 export type ActionInfo = {
-	id: string, -- "Strike" | "Skill" | "Guard" | "SpeedStep" | "Release" | "Finisher"
+	id: string, -- "Strike" | "Skill" | "Guard" | "SpeedStep" | "Release" | "Mastery" | "Finisher"
 	name: string,
 	enabled: boolean,
 	reason: string?,
@@ -870,6 +1277,10 @@ export type State = typeof(setmetatable(
 		config: any,
 		enemy: any,
 		bonus: Bonus,
+		baseBonus: Bonus,
+		release: Form,
+		mastery: Form?,
+		active: Form?, -- the form in use while released
 		raceId: string,
 		race: any,
 		rng: (number, number) -> number,
@@ -893,6 +1304,12 @@ function Engine.new(config: any, raceId: string, rng: (number, number) -> number
 	local p = config.Player
 	local enemy = (options and options.enemy) or config.Boss
 	local bonus: Bonus = (options and options.bonus) or {}
+	local release: Form = (options and options.release) or {
+		Name = race.ReleaseName,
+		Multiplier = p.ReleasedMultiplier,
+		Turns = p.ReleasedTurns,
+		Finisher = race.Finisher,
+	}
 	local maxHp = p.MaxHp + (bonus.Hp or 0)
 	local maxSp = p.MaxSp + (bonus.Sp or 0)
 	local guarded = enemy.PatternGuarded ~= nil
@@ -900,6 +1317,10 @@ function Engine.new(config: any, raceId: string, rng: (number, number) -> number
 		config = config,
 		enemy = enemy,
 		bonus = bonus,
+		baseBonus = bonus,
+		release = release,
+		mastery = options and options.mastery,
+		active = nil :: Form?,
 		raceId = if config.Races[raceId] then raceId else "Shinigami",
 		race = race,
 		rng = rng,
@@ -933,12 +1354,25 @@ function Engine.actions(self: State): { ActionInfo }
 	add("SpeedStep", cfg.Actions.SpeedStep.Name, cfg.Actions.SpeedStep.Sp, true, nil)
 	add("Guard", cfg.Actions.Guard.Name, 0, true, nil)
 	if self:isReleased() then
-		add("Finisher", self.race.Finisher.Name, 0, true, nil)
+		local active = self.active or self.release
+		add("Finisher", active.Finisher.Name, 0, true, nil)
 	else
 		local full = p.gauge >= cfg.Player.GaugeMax
-		add("Release", self.race.ReleaseName, 0, full, if full then nil else "GAUGE NOT FULL")
+		add("Release", self.release.Name, 0, full, if full then nil else "GAUGE NOT FULL")
+		local mastery = self.mastery
+		if mastery then
+			add("Mastery", mastery.Name, mastery.Sp or 0, full, if full then nil else "GAUGE NOT FULL")
+		end
 	end
 	return list
+end
+
+local function mergeBonus(a: Bonus, b: Bonus): Bonus
+	local out = table.clone(a) :: any
+	for k, v in b :: any do
+		out[k] = (out[k] or 0) + v
+	end
+	return out
 end
 
 local function roll(self: State, range: { number }): number
@@ -971,7 +1405,8 @@ end
 local function hitBoss(self: State, events: { Event }, base: number, opts: { finisher: boolean?, pierce: number? })
 	local cfg = self.config
 	local released = self:isReleased()
-	local amount = base * (if released then cfg.Player.ReleasedMultiplier else 1) * (1 + (self.bonus.Power or 0))
+	local active = self.active or self.release
+	local amount = base * (if released then active.Multiplier else 1) * (1 + (self.bonus.Power or 0))
 	local boss = self.boss
 	local crit = chance(self, self.bonus.Crit)
 	if crit then
@@ -1064,12 +1499,17 @@ function Engine.act(self: State, actionId: string): { Event }
 		addGauge(self, cfg.Player.GaugeOnGuard)
 	elseif actionId == "SpeedStep" then
 		stepping = true
-	elseif actionId == "Release" then
+	elseif actionId == "Release" or actionId == "Mastery" then
+		local form = if actionId == "Mastery" then self.mastery :: Form else self.release
 		p.gauge = 0
-		p.releasedTurns = cfg.Player.ReleasedTurns
-		table.insert(events, { kind = "release", target = "player", text = self.race.ReleaseName })
+		p.releasedTurns = form.Turns
+		self.active = form
+		if form.Bonus then
+			self.bonus = mergeBonus(self.baseBonus, form.Bonus)
+		end
+		table.insert(events, { kind = "release", target = "player", text = form.Name, mastery = actionId == "Mastery" or nil })
 	elseif actionId == "Finisher" then
-		local fin = self.race.Finisher
+		local fin = (self.active or self.release).Finisher
 		hitBoss(self, events, roll(self, fin.Damage), { finisher = true })
 		if fin.Heal then
 			healPlayer(self, events, fin.Heal)
@@ -1122,14 +1562,18 @@ function Engine.act(self: State, actionId: string): { Event }
 
 	-- End of turn.
 	p.sp = math.min(p.maxSp, p.sp + cfg.Player.SpRegen + (self.bonus.SpRegen or 0))
+	local ended = false
 	if endReleaseNow then
 		p.releasedTurns = 0
-		table.insert(events, { kind = "releaseEnd", target = "player" })
-	elseif p.releasedTurns > 0 and actionId ~= "Release" then
+		ended = true
+	elseif p.releasedTurns > 0 and actionId ~= "Release" and actionId ~= "Mastery" then
 		p.releasedTurns -= 1
-		if p.releasedTurns == 0 then
-			table.insert(events, { kind = "releaseEnd", target = "player" })
-		end
+		ended = p.releasedTurns == 0
+	end
+	if ended then
+		self.active = nil
+		self.bonus = self.baseBonus
+		table.insert(events, { kind = "releaseEnd", target = "player" })
 	end
 	pickNextMove(self)
 	self.turn += 1
@@ -1137,6 +1581,720 @@ function Engine.act(self: State, actionId: string): { Event }
 end
 
 return Engine
+]]></string>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="3">
+      <Properties>
+        <string name="Name">Menu</string>
+        <string name="Source"><![CDATA[-- Hollow Pixel: KAZEA's dialogue box and the main menu (with the SHOP and
+-- CHARACTER screens). Fights are started by the caller (init.client.luau):
+-- Menu.run returns the chosen mode id.
+-- Everything shown here is this session's progress (Session); nothing is
+-- saved.
+
+local ReplicatedFirst = game:GetService("ReplicatedFirst")
+local StarterGui = game:GetService("StarterGui")
+
+local CombatConfig = require(script.Parent:WaitForChild("CombatConfig"))
+
+local introFolder = ReplicatedFirst:WaitForChild("HollowIntro")
+local Config = require(introFolder:WaitForChild("Config"))
+local Pixel = require(introFolder:WaitForChild("Pixel"))
+local Stage = require(introFolder:WaitForChild("Stage"))
+local Battle = require(introFolder:WaitForChild("Battle"))
+local Character = require(introFolder:WaitForChild("Character"))
+local Lineage = require(introFolder:WaitForChild("Lineage"))
+local Session = require(introFolder:WaitForChild("Session"))
+
+local P = Config.Palette
+local GREY = Color3.fromRGB(90, 90, 100)
+local GOOD = Color3.fromRGB(120, 230, 140)
+
+local Menu = {}
+
+local function setCoreGui(enabled: boolean)
+	pcall(StarterGui.SetCoreGuiEnabled, StarterGui, Enum.CoreGuiType.All, enabled)
+end
+
+local function centered(l: TextLabel): TextLabel
+	l.AnchorPoint = Vector2.new(0.5, 0.5)
+	l.TextXAlignment = Enum.TextXAlignment.Center
+	return l
+end
+
+local function outline(l: TextLabel, thickness: number?)
+	local s = Instance.new("UIStroke")
+	s.Thickness = thickness or 2
+	s.Parent = l
+end
+
+local function backdrop(stage: any): Frame
+	local scene = stage:newScene(P.Black)
+	Battle.buildRuins(scene)
+	local veil = Instance.new("Frame")
+	veil.Size = UDim2.fromScale(1, 1)
+	veil.BackgroundColor3 = Color3.new(0, 0, 0)
+	veil.BackgroundTransparency = 0.35
+	veil.BorderSizePixel = 0
+	veil.ZIndex = 3
+	veil.Parent = scene
+	return scene
+end
+
+-- Keyboard / gamepad focus over a list of buttons.
+type Item = { button: TextButton, stroke: UIStroke, enabled: () -> boolean, act: () -> () }
+
+local function focusList(stage: any, items: { Item }, accent: Color3, onBack: (() -> ())?): () -> ()
+	local focused = 1
+	local function draw()
+		for i, item in items do
+			local on = i == focused
+			item.stroke.Color = if on then accent elseif item.enabled() then Color3.fromRGB(120, 120, 132) else Color3.fromRGB(50, 50, 58)
+			item.stroke.Thickness = if on then 3 else 2
+		end
+	end
+	for i, item in items do
+		item.button.MouseEnter:Connect(function()
+			focused = i
+			draw()
+		end)
+		item.button.Activated:Connect(function()
+			if item.enabled() then
+				item.act()
+			end
+		end)
+	end
+	stage:onAction(function(action)
+		if #items == 0 then
+			return
+		end
+		if action == "up" or action == "left" then
+			focused = if focused <= 1 then #items else focused - 1
+			stage:playSound(Config.Sounds.UiMove, 0.3)
+		elseif action == "down" or action == "right" then
+			focused = if focused >= #items then 1 else focused + 1
+			stage:playSound(Config.Sounds.UiMove, 0.3)
+		elseif action == "confirm" then
+			local item = items[focused]
+			if item and item.enabled() then
+				item.act()
+			end
+		elseif action == "back" and onBack then
+			onBack()
+		end
+		draw()
+	end)
+	draw()
+	return draw
+end
+
+---------------------------------------------------------------------------
+-- KAZEA's dialogue
+---------------------------------------------------------------------------
+
+-- Shows KAZEA and his lines one at a time. Enter / A / click: finish the
+-- line, then go to the next.
+function Menu.dialogue(lines: { string })
+	setCoreGui(false)
+	local stage = Stage.new("HollowDialogue", 970)
+	stage.skipButton.Visible = false
+	stage:setCinematic(false)
+	local scene = backdrop(stage)
+
+	local kazea = Stage.character("Reaper", { face = "right" })
+	Stage.placeCharacter(kazea, scene, Vector2.new(0.5, 1), UDim2.fromScale(0.22, 0.98), 0.62, 5)
+
+	local box, boxStroke = Stage.panel(scene, UDim2.fromScale(0.08, 0.7), UDim2.fromScale(0.84, 0.24), 8)
+	box.BackgroundTransparency = 0.08
+	boxStroke.Color = P.Crimson
+	local nameTag, nameStroke = Stage.panel(scene, UDim2.fromScale(0.1, 0.645), UDim2.fromScale(0.16, 0.05), 9)
+	nameStroke.Color = P.Crimson
+	centered(Stage.label(nameTag, Config.HeroName, UDim2.fromScale(0.5, 0.5), UDim2.fromScale(0.9, 0.5), P.Crimson, 10))
+	local text = Stage.label(box, "", UDim2.fromScale(0.04, 0.16), UDim2.fromScale(0.92, 0.5), P.White, 9)
+	text.TextScaled = false
+	text.TextWrapped = true
+	text.TextYAlignment = Enum.TextYAlignment.Top
+	text.TextSize = 22
+	local more = Stage.label(box, "", UDim2.fromScale(0.96, 0.82), UDim2.fromScale(0.5, 0.1), P.Bone, 9)
+	more.AnchorPoint = Vector2.new(1, 0)
+	more.TextXAlignment = Enum.TextXAlignment.Right
+	more.Text = Config.Hints.Dialogue
+
+	local index = 0
+	local typing = false
+	local finished = false
+	local function show(i: number)
+		index = i
+		local line = lines[i]
+		text.Text = line
+		text.MaxVisibleGraphemes = 0
+		typing = true
+		task.spawn(function()
+			for n = 1, #line do
+				if not typing or index ~= i or not stage:alive(text) then
+					return
+				end
+				text.MaxVisibleGraphemes = n
+				task.wait(0.022)
+			end
+			typing = false
+		end)
+	end
+	local function advance()
+		if typing then
+			typing = false
+			text.MaxVisibleGraphemes = -1
+			return
+		end
+		if index >= #lines then
+			finished = true
+		else
+			stage:playSound(Config.Sounds.UiMove, 0.3)
+			show(index + 1)
+		end
+	end
+	local hit = Instance.new("TextButton")
+	hit.Text = ""
+	hit.BackgroundTransparency = 1
+	hit.Size = UDim2.fromScale(1, 1)
+	hit.ZIndex = 20
+	hit.Parent = scene
+	hit.Activated:Connect(advance)
+	stage:onAction(function(action)
+		-- Clicks arrive through the hit button, so only keys here.
+		if action == "confirm" then
+			advance()
+		end
+	end)
+	show(1)
+	while not finished do
+		task.wait(0.05)
+	end
+	stage:onAction(nil)
+	stage:destroy()
+	setCoreGui(true)
+end
+
+---------------------------------------------------------------------------
+-- Rolls (CHARACTER screen)
+---------------------------------------------------------------------------
+
+-- One reroll card: title, name in its rarity colour, effect, REROLL.
+local function rollCard(stage: any, parent: Instance, y: number, title: string, accent: Color3, get: () -> any?, describe: (any) -> string, left: () -> number, spend: () -> (), roll: () -> any, list: { any }): Item
+	local card, cardStroke = Stage.panel(parent, UDim2.fromScale(0.05, y), UDim2.fromScale(0.9, 0.22), 12)
+	card.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
+	Stage.label(card, title, UDim2.fromScale(0.03, 0.08), UDim2.fromScale(0.5, 0.14), P.Bone, 13)
+	local name = Stage.label(card, "", UDim2.fromScale(0.03, 0.28), UDim2.fromScale(0.6, 0.22), P.White, 13)
+	outline(name)
+	local rarity = Stage.label(card, "", UDim2.fromScale(0.03, 0.56), UDim2.fromScale(0.5, 0.13), P.Bone, 13)
+	local effect = Stage.label(card, "", UDim2.fromScale(0.03, 0.76), UDim2.fromScale(0.62, 0.13), GOOD, 13)
+	local button, stroke = Stage.button(card, "", UDim2.fromScale(0.68, 0.3), UDim2.fromScale(0.29, 0.4), 13)
+	local rolling = false
+
+	local function show(entry: any?)
+		local n = left()
+		button.Text = if n > 0 then string.format("REROLL (%d)", n) else "NO REROLLS"
+		button.TextColor3 = if n > 0 then accent else GREY
+		if not entry then
+			name.Text = "-"
+			rarity.Text = ""
+			effect.Text = ""
+			return
+		end
+		local r = Lineage.rarity(entry)
+		name.Text = entry.Name
+		name.TextColor3 = r.Color
+		rarity.Text = r.Name
+		rarity.TextColor3 = r.Color
+		cardStroke.Color = r.Color
+		effect.Text = describe(entry)
+	end
+	show(get())
+
+	return {
+		button = button,
+		stroke = stroke,
+		enabled = function()
+			return not rolling and left() > 0 and get() ~= nil
+		end,
+		act = function()
+			rolling = true
+			spend()
+			stage:playSound(Config.Sounds.UiSelect, 0.5)
+			local t = 0
+			while t < Config.Lineage.RollTime and stage:alive(card) do
+				show(list[math.random(1, #list)])
+				t += task.wait(0.06)
+			end
+			local result = roll()
+			if stage:alive(card) then
+				show(result)
+				stage:flash(Lineage.rarity(result).Color, 0.03, 0.03, 0.3)
+			end
+			rolling = false
+		end,
+	}
+end
+
+local function characterScreen(stage: any, ctx: any)
+	local race = ctx.race()
+	local accent: Color3 = race.Accent
+	local scene = backdrop(stage)
+	local panel, panelStroke = Stage.panel(scene, UDim2.fromScale(0.2, 0.1), UDim2.fromScale(0.6, 0.84), 10)
+	panel.BackgroundTransparency = 0.1
+	panelStroke.Color = accent
+	local heading = centered(Stage.label(panel, "CHARACTER", UDim2.fromScale(0.5, 0.05), UDim2.fromScale(0.8, 0.045), P.White, 12))
+	outline(heading)
+	centered(Stage.label(panel, "REROLLS ARE FOR THIS SESSION ONLY. MORE IN THE SHOP.", UDim2.fromScale(0.5, 0.1), UDim2.fromScale(0.9, 0.022), P.Bone, 12))
+	-- Roll odds, shown up front.
+	local odds = Lineage.odds("clan")
+	centered(Stage.label(panel, string.format("ODDS: COMMON %d%%  RARE %d%%  EPIC %d%%  LEGENDARY %d%%", odds.Common or 0, odds.Rare or 0, odds.Epic or 0, odds.Legendary or 0), UDim2.fromScale(0.5, 0.86), UDim2.fromScale(0.9, 0.02), P.Bone, 12))
+
+	local done = false
+	local items: { Item } = {}
+	local look = ctx.look()
+	table.insert(items, rollCard(stage, panel, 0.14, "CLAN LINEAGE", accent, function()
+		return Lineage.find("clan", look.clan)
+	end, function(e)
+		return e.Text
+	end, function()
+		return Session.clanRerolls
+	end, function()
+		Session.clanRerolls -= 1
+	end, function()
+		local r = Lineage.roll("clan", math.random)
+		look.clan = r.Id
+		ctx.saveAttributes()
+		return r
+	end, Lineage.list("clan")))
+	table.insert(items, rollCard(stage, panel, 0.39, "WEAPON RELEASE", accent, function()
+		return Lineage.find("release", look.release)
+	end, function(e)
+		return Lineage.releaseText(e)
+	end, function()
+		return Session.releaseRerolls
+	end, function()
+		Session.releaseRerolls -= 1
+	end, function()
+		local r = Lineage.roll("release", math.random)
+		look.release = r.Id
+		ctx.saveAttributes()
+		return r
+	end, Lineage.list("release")))
+	if race.Id == "Quincy" then
+		table.insert(items, rollCard(stage, panel, 0.64, "STAR SIGIL (THIRD FORM)", accent, function()
+			return ctx.sigil()
+		end, function(e)
+			return e.Text .. ", " .. e.Finisher.Name
+		end, function()
+			return Session.sigilRerolls
+		end, function()
+			Session.sigilRerolls -= 1
+		end, function()
+			return ctx.rollSigil()
+		end, CombatConfig.Mastery.Sigils))
+	end
+	if race.Id == "Hollow" and not ctx.evolved() then
+		centered(Stage.label(panel, "A HOLLOW USES ITS WEAPON RELEASE ONCE IT EVOLVES", UDim2.fromScale(0.5, 0.66), UDim2.fromScale(0.9, 0.022), P.Bone, 12))
+	end
+
+	local back, backStroke = Stage.button(panel, "< BACK", UDim2.fromScale(0.3, 0.89), UDim2.fromScale(0.4, 0.07), 12)
+	table.insert(items, {
+		button = back,
+		stroke = backStroke,
+		enabled = function()
+			return true
+		end,
+		act = function()
+			done = true
+		end,
+	})
+	focusList(stage, items, accent, function()
+		done = true
+	end)
+	while not done do
+		task.wait(0.05)
+	end
+	stage:onAction(nil)
+end
+
+---------------------------------------------------------------------------
+-- Shop
+---------------------------------------------------------------------------
+
+local function owned(item: any): number
+	if item.Id == "ClanReroll" then
+		return Session.clanRerolls
+	elseif item.Id == "ReleaseReroll" then
+		return Session.releaseRerolls
+	elseif item.Id == "SigilReroll" then
+		return Session.sigilRerolls
+	end
+	return Session.charms[item.Id] or 0
+end
+
+local function shopScreen(stage: any, ctx: any)
+	local race = ctx.race()
+	local _accent: Color3 = race.Accent
+	local scene = backdrop(stage)
+	local panel, panelStroke = Stage.panel(scene, UDim2.fromScale(0.18, 0.1), UDim2.fromScale(0.64, 0.84), 10)
+	panel.BackgroundTransparency = 0.1
+	panelStroke.Color = P.Gold
+	local heading = centered(Stage.label(panel, "SHOP", UDim2.fromScale(0.5, 0.05), UDim2.fromScale(0.8, 0.045), P.Gold, 12))
+	outline(heading)
+	local wallet = centered(Stage.label(panel, "", UDim2.fromScale(0.5, 0.1), UDim2.fromScale(0.8, 0.026), P.White, 12))
+
+	local done = false
+	local items: { Item } = {}
+	local refreshers: { () -> () } = {}
+	local function refreshAll()
+		wallet.Text = string.format("SOUL SHARDS: %d", Session.shards)
+		for _, f in refreshers do
+			f()
+		end
+	end
+
+	local shown = {}
+	for _, item in CombatConfig.Shop do
+		if item.Id ~= "SigilReroll" or race.Id == "Quincy" then
+			table.insert(shown, item)
+		end
+	end
+	local rowH = 0.72 / math.max(#shown, 1)
+	for i, item in shown do
+		local y = 0.14 + (i - 1) * rowH
+		local row, rowStroke = Stage.panel(panel, UDim2.fromScale(0.04, y), UDim2.fromScale(0.92, rowH - 0.012), 12)
+		row.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
+		rowStroke.Color = Color3.fromRGB(60, 60, 70)
+		Stage.label(row, item.Name, UDim2.fromScale(0.03, 0.14), UDim2.fromScale(0.5, 0.32), P.White, 13)
+		Stage.label(row, item.Text, UDim2.fromScale(0.03, 0.56), UDim2.fromScale(0.5, 0.26), GOOD, 13)
+		local count = Stage.label(row, "", UDim2.fromScale(0.5, 0.32), UDim2.fromScale(0.18, 0.32), P.Bone, 13)
+		local buy, buyStroke = Stage.button(row, "", UDim2.fromScale(0.7, 0.15), UDim2.fromScale(0.27, 0.7), 13)
+		local function canBuy(): boolean
+			return Session.shards >= item.Price and (item.Max == nil or owned(item) < item.Max)
+		end
+		table.insert(refreshers, function()
+			local n = owned(item)
+			count.Text = if item.Max then string.format("OWNED %d/%d", n, item.Max) else string.format("OWNED %d", n)
+			buy.Text = if item.Max and n >= item.Max then "MAXED" else string.format("BUY %d", item.Price)
+			buy.TextColor3 = if canBuy() then P.Gold else GREY
+		end)
+		table.insert(items, {
+			button = buy,
+			stroke = buyStroke,
+			enabled = canBuy,
+			act = function()
+				Session.shards -= item.Price
+				if item.Id == "ClanReroll" then
+					Session.clanRerolls += 1
+				elseif item.Id == "ReleaseReroll" then
+					Session.releaseRerolls += 1
+				elseif item.Id == "SigilReroll" then
+					Session.sigilRerolls += 1
+				else
+					Session.charms[item.Id] = (Session.charms[item.Id] or 0) + 1
+				end
+				stage:playSound(Config.Sounds.UiSelect, 0.6)
+				stage:flash(P.Gold, 0.02, 0.02, 0.2)
+				refreshAll()
+			end,
+		})
+	end
+
+	local back, backStroke = Stage.button(panel, "< BACK", UDim2.fromScale(0.3, 0.89), UDim2.fromScale(0.4, 0.07), 12)
+	table.insert(items, {
+		button = back,
+		stroke = backStroke,
+		enabled = function()
+			return true
+		end,
+		act = function()
+			done = true
+		end,
+	})
+	refreshAll()
+	focusList(stage, items, P.Gold, function()
+		done = true
+	end)
+	while not done do
+		task.wait(0.05)
+	end
+	stage:onAction(nil)
+end
+
+---------------------------------------------------------------------------
+-- Main menu
+---------------------------------------------------------------------------
+
+type Entry = { id: string, title: string, text: string, enabled: boolean }
+
+local function entries(ctx: any): { Entry }
+	local form = ctx.form()
+	local evolved = ctx.evolved()
+	local tower = CombatConfig.Modes.Tower
+	local list: { Entry } = {
+		{ id = "training", title = "TRAINING", text = "SPAR WITH A WEAKENED HOLLOW", enabled = true },
+		{ id = "arena", title = "ARENA", text = string.format("BACK-TO-BACK BOUTS, REWARDS GROW. BEST STREAK %d", Session.arenaBest), enabled = true },
+		{
+			id = "tower",
+			title = "THE TOWER",
+			text = if Session.towerFloor > tower.Floors then "CLEARED. ALL 100 FLOORS" else string.format("FLOOR %d / %d. A BOSS EVERY %d FLOORS", Session.towerFloor, tower.Floors, tower.BossEvery),
+			enabled = Session.towerFloor <= tower.Floors,
+		},
+	}
+	if form and not evolved then
+		local need = CombatConfig.Evolution.WinsNeeded
+		local ready = Session.wildWins >= need
+		table.insert(list, {
+			id = "evolution",
+			title = "EVOLUTION",
+			text = if ready then "TRIAL READY: FACE THE ALPHA" else string.format("DEVOUR HOLLOWS %d/%d TO FACE THE ALPHA", Session.wildWins, need),
+			enabled = ready,
+		})
+	end
+	local key = ctx.masteryKey()
+	local mastery = CombatConfig.Mastery
+	local forms = mastery.Forms :: any
+	local m = key and forms[key]
+	local mText, mOk
+	if not m then
+		mText, mOk = "EVOLVE INTO AN ARRANCAR FIRST", false
+	elseif Session.masteryUnlocked then
+		mText, mOk = m.Title .. ": UNLOCKED", false
+	elseif Session.towerFloor > mastery.RequireFloor then
+		mText, mOk = m.Title .. ": TRIAL READY, FACE KAZEA", true
+	else
+		mText, mOk = string.format("%s: REACH TOWER FLOOR %d", m.Title, mastery.RequireFloor), false
+	end
+	table.insert(list, { id = "mastery", title = "MASTERY", text = mText, enabled = mOk })
+	table.insert(list, { id = "shop", title = "SHOP", text = "REROLLS AND CHARMS FOR SOUL SHARDS", enabled = true })
+	table.insert(list, { id = "character", title = "CHARACTER", text = "YOUR CLAN, RELEASE AND REROLLS", enabled = true })
+	return list
+end
+
+-- Left card: the character and what it carries.
+local function playerCard(scene: Frame, ctx: any)
+	local race = ctx.race()
+	local look = ctx.look()
+	local form = ctx.form()
+	local evolved = ctx.evolved()
+	local accent: Color3 = race.Accent
+
+	local card, cardStroke = Stage.panel(scene, UDim2.fromScale(0.04, 0.1), UDim2.fromScale(0.34, 0.84), 6)
+	card.BackgroundTransparency = 0.2
+	cardStroke.Color = accent
+
+	local char: Character.Controller
+	if form and not evolved then
+		char = Character.beast(form.Image, "right")
+		Stage.place(char.root, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 0.58), UDim2.fromScale(1, 0.4), 7)
+	else
+		char = Character.new(look, race.Id)
+		Stage.place(char.root, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 0.6), UDim2.fromScale(1, 0.56), 7)
+	end
+	char.root.Parent = card
+
+	local name = if form and evolved then (race.Evolution or "ARRANCAR") .. " - " .. form.Name elseif form then race.Name .. " - " .. form.Name else race.Name
+	local title = centered(Stage.label(card, name, UDim2.fromScale(0.5, 0.645), UDim2.fromScale(0.9, 0.035), accent, 8))
+	outline(title)
+
+	local y = 0.7
+	local function line(label: string, value: string, color: Color3)
+		Stage.label(card, label, UDim2.fromScale(0.06, y), UDim2.fromScale(0.4, 0.022), P.Bone, 8)
+		local v = Stage.label(card, value, UDim2.fromScale(0.42, y), UDim2.fromScale(0.54, 0.022), color, 8)
+		v.TextXAlignment = Enum.TextXAlignment.Right
+		y += 0.045
+	end
+	local clan = Lineage.find("clan", look.clan)
+	local release = Lineage.find("release", look.release)
+	if clan then
+		line("CLAN", clan.Name, Lineage.rarity(clan).Color)
+	end
+	if release then
+		line("RELEASE", release.Name, Lineage.rarity(release).Color)
+	end
+	local sigil = ctx.sigil()
+	if sigil then
+		line("SIGIL", sigil.Name, Lineage.rarity(sigil).Color)
+	end
+	line("LEVEL", string.format("%d  (%d/%d XP)", Session.level, Session.xp, CombatConfig.Levels.XpPerLevel), P.White)
+	line("SOUL SHARDS", tostring(Session.shards), P.Gold)
+end
+
+-- Returns the mode to play: "training", "arena", "tower", "evolution" or
+-- "mastery". SHOP and CHARACTER are handled here.
+function Menu.run(ctx: any): string
+	setCoreGui(false)
+	local stage = Stage.new("HollowMenu", 940)
+	stage.skipButton.Visible = false
+	stage:setCinematic(false)
+	local accent: Color3 = ctx.race().Accent
+
+	while true do
+		local scene = backdrop(stage)
+		playerCard(scene, ctx)
+
+		local title = Stage.label(scene, Config.Title, UDim2.fromScale(0.43, 0.1), UDim2.fromScale(0.5, 0.05), P.White, 6)
+		outline(title, 3)
+		Stage.label(scene, "CHOOSE WHERE TO GO", UDim2.fromScale(0.43, 0.165), UDim2.fromScale(0.5, 0.022), P.Bone, 6)
+
+		local list = entries(ctx)
+		local chosen: string? = nil
+		local items: { Item } = {}
+		local rowH = 0.7 / #list
+		for i, entry in list do
+			local b, stroke = Stage.button(scene, "", UDim2.fromScale(0.43, 0.22 + (i - 1) * rowH), UDim2.fromScale(0.53, rowH - 0.012), 7)
+			b.TextTransparency = 1
+			local t = Stage.label(b, entry.title, UDim2.fromScale(0.04, 0.14), UDim2.fromScale(0.6, 0.38), if entry.enabled then P.White else GREY, 8)
+			outline(t)
+			Stage.label(b, entry.text, UDim2.fromScale(0.04, 0.6), UDim2.fromScale(0.92, 0.24), if entry.enabled then P.Bone else GREY, 8)
+			table.insert(items, {
+				button = b,
+				stroke = stroke,
+				enabled = function()
+					return entry.enabled
+				end,
+				act = function()
+					stage:playSound(Config.Sounds.UiSelect, 0.6)
+					chosen = entry.id
+				end,
+			})
+		end
+		centered(Stage.label(scene, Config.Hints.Menu, UDim2.fromScale(0.5, 0.968), UDim2.fromScale(0.8, 0.016), P.Bone, 8))
+		focusList(stage, items, accent, nil)
+		while chosen == nil do
+			task.wait(0.05)
+		end
+		stage:onAction(nil)
+		if chosen == "shop" then
+			shopScreen(stage, ctx)
+		elseif chosen == "character" then
+			characterScreen(stage, ctx)
+		else
+			Pixel.tween(scene, 0.2, { BackgroundTransparency = 0 })
+			stage:destroy()
+			setCoreGui(true)
+			return chosen :: string
+		end
+	end
+end
+
+return Menu
+]]></string>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="4">
+      <Properties>
+        <string name="Name">Modes</string>
+        <string name="Source"><![CDATA[--!strict
+-- Hollow Pixel: enemies for each menu mode (training, arena, tower,
+-- tutorial). Returns scaled copies of CombatConfig enemies; the originals
+-- are never changed.
+
+local ReplicatedFirst = game:GetService("ReplicatedFirst")
+
+local CombatConfig = require(script.Parent:WaitForChild("CombatConfig"))
+local Config = require(ReplicatedFirst:WaitForChild("HollowIntro"):WaitForChild("Config"))
+
+local M = CombatConfig.Modes
+
+local Modes = {}
+
+-- A copy of an enemy with HP and damage multiplied. title is shown in
+-- place of the name when given (e.g. "FLOOR 12: GRAVE WOLF").
+function Modes.scale(def: any, hp: number, damage: number, title: string?): any
+	local e = table.clone(def)
+	e.MaxHp = math.max(1, math.floor(def.MaxHp * hp + 0.5))
+	e.Moves = {}
+	for key, move in def.Moves do
+		local m = table.clone(move)
+		if move.Damage then
+			m.Damage = {
+				math.max(1, math.floor(move.Damage[1] * damage + 0.5)),
+				math.max(1, math.floor(move.Damage[2] * damage + 0.5)),
+			}
+		end
+		e.Moves[key] = m
+	end
+	if title then
+		e.Name = title
+	end
+	e.Source = def -- the unscaled entry (to tell bosses apart)
+	return e
+end
+
+-- Wild Hollows that have art (the rest wait for theirs).
+function Modes.drawnHollows(): { any }
+	local list = {}
+	for _, h in CombatConfig.Hollows do
+		local id = (Config.Images :: any)[h.Image]
+		if id and id ~= "" then
+			table.insert(list, h)
+		end
+	end
+	return list
+end
+
+function Modes.hollowById(id: string): any?
+	for _, h in CombatConfig.Hollows do
+		if h.Id == id then
+			return h
+		end
+	end
+	return nil
+end
+
+local function randomHollow(): any
+	local pool = Modes.drawnHollows()
+	return pool[math.random(1, #pool)]
+end
+
+function Modes.training(): any
+	local s = M.Training.Strength
+	return Modes.scale(randomHollow(), s, s)
+end
+
+-- streak: wins so far in this arena run.
+function Modes.arena(streak: number): any
+	local s = 1 + streak * M.Arena.StrengthPerWin
+	local h = randomHollow()
+	return Modes.scale(h, s, s, string.format("BOUT %d: %s", streak + 1, h.Name))
+end
+
+function Modes.arenaReward(streak: number): number
+	return M.Arena.Reward + M.Arena.RewardPerStreak * streak
+end
+
+-- Floor 1-100. Every BossEvery floors THE HOLLOW ALPHA; the last floor is
+-- THE SOVEREIGN.
+function Modes.tower(floor: number): any
+	local t = M.Tower
+	local hp = 1 + t.HpPerFloor * (floor - 1)
+	local damage = 1 + t.DamagePerFloor * (floor - 1)
+	local def
+	if floor >= t.Floors then
+		def = CombatConfig.Boss
+	elseif floor % t.BossEvery == 0 then
+		def = CombatConfig.Evolution.Boss
+		hp *= t.BossHp
+	else
+		def = randomHollow()
+	end
+	return Modes.scale(def, hp, damage, string.format("FLOOR %d: %s", floor, def.Name))
+end
+
+function Modes.towerReward(floor: number): number
+	return M.Tower.Reward + M.Tower.RewardPerFloor * floor
+end
+
+function Modes.tutorial(): any
+	local t = CombatConfig.Tutorial
+	local def = Modes.hollowById(t.Enemy) or randomHollow()
+	return Modes.scale(def, t.Strength, t.Strength)
+end
+
+return Modes
 ]]></string>
       </Properties>
     </Item>

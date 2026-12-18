@@ -181,4 +181,127 @@ CombatConfig.Hollows = {
 	hollow("Bat", "HOLLOW BAT", 120, { "SCREECHES", "BITE", 10, 14 }, { "DIVES FROM ABOVE", "SONIC SHRIEK", 20, 24 }, { "HANGS IN THE DARK", "ROOST" }),
 }
 
+-- Third forms ("MASTERY" page in the menu). Each race's top form, with
+-- original names. Unlocks after the Tower reaches RequireFloor and the
+-- MASTERY TRIAL is won. A Hollow must evolve first (Arrancar form).
+-- In battle it is its own action next to the release: a full gauge plus
+-- Sp. Multiplier and Turns while it lasts, plus Bonus, and its Finisher.
+CombatConfig.Mastery = {
+	RequireFloor = 20,
+	Forms = {
+		Shinigami = {
+			Title = "BLADE ASCENSION",
+			Name = "ASCENSION",
+			Text = "THE BLADE'S TRUE NAME, SPOKEN ALOUD",
+			Multiplier = 1.8,
+			Turns = 3,
+			Sp = 40,
+			Bonus = { Crit = 0.1 },
+			Finisher = { Name = "SKYFALL EDGE", Damage = { 64, 74 } },
+		},
+		Arrancar = {
+			Title = "UNSEALED FORM",
+			Name = "UNSEAL",
+			Text = "THE BEAST SEALED IN THE BLADE, SET FREE",
+			Multiplier = 1.8,
+			Turns = 3,
+			Sp = 40,
+			Bonus = { Drain = 0.1 },
+			Finisher = { Name = "VOID MAW", Damage = { 62, 72 } },
+		},
+		Quincy = {
+			Title = "STAR SIGILS",
+			Name = "SIGIL",
+			Text = "A SIGIL OF LIGHT BURNED INTO THE SOUL",
+			Multiplier = 1.75,
+			Turns = 3,
+			Sp = 40,
+			-- Bonus and Finisher come from the rolled sigil (Sigils below).
+			Finisher = { Name = "STARFALL", Damage = { 60, 70 } },
+		},
+	},
+	-- A Quincy rolls one sigil when mastery unlocks (rerollable in the Shop).
+	Sigils = {
+		{ Id = "Aegis", Name = "SIGIL OF AEGIS", Rarity = "Rare", Weight = 22, Bonus = { Evade = 0.25 }, Text = "+25% EVADE", Finisher = { Name = "HALO BULWARK", Damage = { 58, 66 } } },
+		{ Id = "Comet", Name = "SIGIL OF COMETS", Rarity = "Rare", Weight = 22, Bonus = { Power = 0.2 }, Text = "+20% DAMAGE", Finisher = { Name = "COMET RAIN", Damage = { 60, 70 } } },
+		{ Id = "Tide", Name = "SIGIL OF TIDES", Rarity = "Rare", Weight = 22, Bonus = { Drain = 0.2 }, Text = "HEALS 20% OF DAMAGE", Finisher = { Name = "RISING TIDE", Damage = { 58, 66 } } },
+		{ Id = "Ember", Name = "SIGIL OF EMBERS", Rarity = "Epic", Weight = 15, Bonus = { Crit = 0.25 }, Text = "+25% CRIT", Finisher = { Name = "EMBER CROWN", Damage = { 62, 72 } } },
+		{ Id = "Gale", Name = "SIGIL OF GALES", Rarity = "Epic", Weight = 15, Bonus = { SpRegen = 6, Evade = 0.1 }, Text = "+6 SP A TURN, +10% EVADE", Finisher = { Name = "GALE SPIRAL", Damage = { 60, 68 } } },
+		{ Id = "Zenith", Name = "SIGIL OF ZENITH", Rarity = "Legendary", Weight = 4, Bonus = { Power = 0.3, Crit = 0.15 }, Text = "+30% DAMAGE, +15% CRIT", Finisher = { Name = "ZENITH LANCE", Damage = { 70, 80 } } },
+	},
+	-- The trial: KAZEA tests you (the opening's hero, mirrored to face you).
+	Trial = {
+		Id = "KazeaTrial",
+		Name = "KAZEA",
+		Image = "Reaper",
+		MaxHp = 300,
+		Fx = { kind = "shot", image = "FxCrescent", size = 0.3 },
+		Moves = {
+			Cut = { Intent = "STEADIES HIS BLADE", Name = "STORM CUT", Damage = { 14, 18 } },
+			Step = { Intent = "VANISHES IN THE RAIN", Name = "FLASH CUT", Damage = { 18, 22 } },
+			Focus = { Intent = "CLOSES HIS EYES", Name = "STILL STORM", Charge = true },
+			Crescent = { Intent = "RAISES HIS BLADE HIGH", Name = "CRIMSON CRESCENT", Damage = { 28, 34 } },
+		},
+		Pattern = { "Cut", "Step", "Cut", "Focus", "Crescent" },
+		DefeatText = "KAZEA LOWERS HIS BLADE",
+	},
+}
+
+-- Player level (this session): every win gives XpPerWin XP, plus the
+-- floor number in the Tower; every XpPerLevel XP is a level. Each level
+-- adds PerLevel. A first-pass balance: simulated climbs with a
+-- mechanics-aware bot clear most floors at the level a straight climb
+-- reaches, with boss floors (every 10th) the walls before MASTERY.
+CombatConfig.Levels = {
+	XpPerWin = 20,
+	XpPerLevel = 50,
+	PerLevel = { Hp = 6, Power = 0.03, Sp = 1 },
+	Max = 100,
+}
+
+-- Main menu modes. Rewards are SOUL SHARDS (client-side, this session).
+CombatConfig.Modes = {
+	Training = { Strength = 0.7, Reward = 5 },
+	Arena = { StrengthPerWin = 0.1, Reward = 15, RewardPerStreak = 5 },
+	Tower = {
+		Floors = 100,
+		HpPerFloor = 0.04, -- +4% enemy HP each floor
+		DamagePerFloor = 0.02, -- +2% enemy damage each floor
+		BossEvery = 10, -- every 10th floor: THE HOLLOW ALPHA
+		BossHp = 0.8, -- boss floors: share of the scaled HP
+		Reward = 10,
+		RewardPerFloor = 1,
+	},
+	TrialReward = 50,
+}
+
+-- Tutorial (KAZEA teaches the basics, then a guided fight).
+CombatConfig.Tutorial = {
+	Enemy = "Wolf", -- an Id from CombatConfig.Hollows
+	Strength = 0.6,
+	Reward = 20,
+	Intro = {
+		"SO YOU SURVIVED THE STORM. GOOD.",
+		"I AM KAZEA. LISTEN, AND YOU MIGHT LIVE THROUGH THE NEXT ONE.",
+		"EVERY FIGHT IS TURNS. YOU ACT, THEN YOUR ENEMY DOES WHAT IT WARNED YOU IT WOULD DO.",
+		"WATCH THE NEXT PANEL. IT TELLS YOU THE ENEMY'S NEXT MOVE.",
+		"A WEAK HOLLOW IS NEARBY. SHOW ME WHAT YOU'VE GOT.",
+	},
+	Outro = {
+		"NOT BAD.",
+		"TRAIN, FIGHT IN THE ARENA, CLIMB THE TOWER. GROW STRONG ENOUGH AND YOUR THIRD FORM WILL ANSWER.",
+		"WHEN YOU REACH FLOOR 20, COME FIND ME. I'LL TEST YOU MYSELF.",
+	},
+}
+
+-- Shop (SOUL SHARDS). Max: how many can be owned or bought this session.
+CombatConfig.Shop = {
+	{ Id = "ClanReroll", Name = "LINEAGE REROLL", Text = "ONE MORE CLAN ROLL", Price = 60 },
+	{ Id = "ReleaseReroll", Name = "RELEASE REROLL", Text = "ONE MORE WEAPON RELEASE ROLL", Price = 60 },
+	{ Id = "SigilReroll", Name = "SIGIL REROLL", Text = "QUINCY: ONE MORE SIGIL ROLL", Price = 80 },
+	{ Id = "Vitality", Name = "VITALITY CHARM", Text = "+10 MAX HP", Price = 100, Max = 5, Bonus = { Hp = 10 } },
+	{ Id = "Focus", Name = "FOCUS CHARM", Text = "+5 MAX SP", Price = 100, Max = 5, Bonus = { Sp = 5 } },
+	{ Id = "Edge", Name = "EDGE CHARM", Text = "+5% DAMAGE", Price = 150, Max = 3, Bonus = { Power = 0.05 } },
+}
+
 return CombatConfig

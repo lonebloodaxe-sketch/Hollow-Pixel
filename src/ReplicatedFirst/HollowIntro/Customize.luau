@@ -15,6 +15,8 @@ local Pixel = require(script.Parent:WaitForChild("Pixel"))
 local Stage = require(script.Parent:WaitForChild("Stage"))
 local RaceSelect = require(script.Parent:WaitForChild("RaceSelect"))
 local Character = require(script.Parent:WaitForChild("Character"))
+local Lineage = require(script.Parent:WaitForChild("Lineage"))
+local Session = require(script.Parent:WaitForChild("Session"))
 
 local P = Config.Palette
 local C = Config.Character
@@ -84,9 +86,22 @@ local function tabsFor(raceId: string, mode: Mode): { Tab }
 			end,
 		},
 	}
+	local lineageTab: Tab = {
+		name = "LINEAGE",
+		field = "lineage", -- built by buildLineage, not as a grid
+		count = 0,
+		columns = 1,
+		label = function()
+			return ""
+		end,
+		icon = function() end,
+	}
+	if mode == "start" then
+		table.insert(tabs, lineageTab)
+	end
 	if raceId == "Hollow" and mode == "start" then
 		-- A Hollow has no human look until it evolves.
-		tabs = {}
+		tabs = { lineageTab }
 		table.insert(tabs, 1, {
 			name = "FORM",
 			field = "form",
@@ -116,6 +131,13 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 	local accent: Color3 = race.Accent
 	local isHollow = race.Id == "Hollow"
 	local look: Character.Look = Character.sanitize(startLook, race.Id)
+	-- Everyone starts with a clan and a release; the first roll is free.
+	local random = Random.new()
+	local function rand(): number
+		return random:NextNumber()
+	end
+	look.clan = look.clan or Lineage.roll("clan", rand).Id
+	look.release = look.release or Lineage.roll("release", rand).Id
 	local tabs = tabsFor(race.Id, screenMode)
 
 	local scene = stage:newScene(P.Black)
@@ -191,7 +213,7 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 		if avatar then
 			avatar:destroy()
 		end
-		showingBeast = isHollow and tabs[tabIndex].field == "form"
+		showingBeast = isHollow and not evolving
 		local a: Character.Controller
 		if showingBeast then
 			a = Character.beast(Character.form(look).Image, "right")
@@ -321,6 +343,9 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 
 	local function drawSelection()
 		local tab = tabs[tabIndex]
+		if tab.field == "lineage" then
+			return
+		end
 		local current = (look :: any)[tab.field] :: number
 		for i, cell in cells do
 			local on = i == current
@@ -342,10 +367,85 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 		end
 	end
 
+	-- LINEAGE tab: the rolled clan and weapon release, each with REROLL.
+	local rolling = false
+	local function buildLineage()
+		local rows: { { kind: Lineage.Kind, title: string } } = {
+			{ kind = "clan", title = "CLAN LINEAGE" },
+			{ kind = "release", title = "WEAPON RELEASE" },
+		}
+		for i, row in rows do
+			local card, cardStroke = Stage.panel(grid, UDim2.fromScale(0, (i - 1) * 0.5), UDim2.fromScale(1, 0.46), 8)
+			card.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
+			Stage.label(card, row.title, UDim2.fromScale(0.05, 0.08), UDim2.fromScale(0.9, 0.11), P.Bone, 9)
+			local name = Stage.label(card, "", UDim2.fromScale(0.05, 0.25), UDim2.fromScale(0.9, 0.18), P.White, 9)
+			local nameStroke = Instance.new("UIStroke")
+			nameStroke.Thickness = 2
+			nameStroke.Parent = name
+			local rarity = Stage.label(card, "", UDim2.fromScale(0.05, 0.47), UDim2.fromScale(0.9, 0.1), P.Bone, 9)
+			local effect = Stage.label(card, "", UDim2.fromScale(0.05, 0.6), UDim2.fromScale(0.9, 0.09), Color3.fromRGB(120, 230, 140), 9)
+			local reroll, rerollStroke = Stage.button(card, "", UDim2.fromScale(0.05, 0.74), UDim2.fromScale(0.9, 0.2), 9)
+
+			local function left(): number
+				return if row.kind == "clan" then Session.clanRerolls else Session.releaseRerolls
+			end
+			local function show(entry: any)
+				local r = Lineage.rarity(entry)
+				name.Text = entry.Name
+				name.TextColor3 = r.Color
+				rarity.Text = r.Name
+				rarity.TextColor3 = r.Color
+				cardStroke.Color = r.Color
+				effect.Text = if row.kind == "clan" then entry.Text else Lineage.releaseText(entry)
+				local n = left()
+				reroll.Text = if n > 0 then string.format("REROLL (%d LEFT)", n) else "NO REROLLS LEFT"
+				reroll.TextColor3 = if n > 0 then accent else Color3.fromRGB(90, 90, 100)
+				rerollStroke.Color = if n > 0 then accent else Color3.fromRGB(60, 60, 70)
+			end
+			local field = if row.kind == "clan" then "clan" else "release"
+			show(Lineage.find(row.kind, (look :: any)[field]))
+
+			reroll.Activated:Connect(function()
+				if rolling or done or left() <= 0 then
+					return
+				end
+				rolling = true
+				if row.kind == "clan" then
+					Session.clanRerolls -= 1
+				else
+					Session.releaseRerolls -= 1
+				end
+				stage:playSound(Config.Sounds.UiSelect, 0.5)
+				-- Cycle names, then land on the real roll.
+				local list = Lineage.list(row.kind)
+				local t = 0
+				while t < Config.Lineage.RollTime and stage:alive(card) do
+					show(list[random:NextInteger(1, #list)])
+					t += task.wait(0.06)
+				end
+				local result = Lineage.roll(row.kind, rand)
+				;(look :: any)[field] = result.Id
+				if stage:alive(card) then
+					show(result)
+					stage:flash(Lineage.rarity(result).Color, 0.03, 0.03, 0.3)
+				end
+				rolling = false
+			end)
+		end
+	end
+
 	local function buildGrid()
 		grid:ClearAllChildren()
 		table.clear(cells)
 		local tab = tabs[tabIndex]
+		if tab.field == "lineage" then
+			buildLineage()
+			pickName.Text = ""
+			pickLine1.Text = "REROLLS ARE FOR THIS SESSION ONLY"
+			pickLine1.TextColor3 = P.Bone
+			pickLine2.Text = ""
+			return
+		end
 		local layout = Instance.new("UIGridLayout")
 		layout.CellPadding = UDim2.fromScale(0.03, 0.03)
 		-- Cells fit both the grid's width and its height, so every row stays
@@ -403,6 +503,9 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 			return
 		end
 		local tab = tabs[tabIndex]
+		if tab.count == 0 then
+			return
+		end
 		local current = (look :: any)[tab.field] :: number
 		;(look :: any)[tab.field] = ((current - 1 + delta) % tab.count) + 1
 		stage:playSound(Config.Sounds.UiMove, 0.4)
@@ -411,7 +514,7 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 	end
 
 	local function confirm()
-		if done then
+		if done or rolling then
 			return
 		end
 		stage:playSound(Config.Sounds.UiSelect, 0.7)

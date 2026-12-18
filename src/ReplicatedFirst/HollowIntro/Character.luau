@@ -11,6 +11,7 @@ local TweenService = game:GetService("TweenService")
 
 local Config = require(script.Parent:WaitForChild("Config"))
 local Stage = require(script.Parent:WaitForChild("Stage"))
+local Lineage = require(script.Parent:WaitForChild("Lineage"))
 
 local C = Config.Character
 
@@ -21,6 +22,8 @@ export type Look = {
 	hairColor: number,
 	outfit: number, -- index into Config.Character.Clothing[race]
 	form: number, -- index into Config.HollowForms (Hollow only)
+	clan: string?, -- Config.Lineage.Clans Id (rolled)
+	release: string?, -- Config.Lineage.Releases Id (rolled)
 }
 
 export type Controller = {
@@ -54,6 +57,8 @@ function Character.sanitize(raw: any, raceId: string): Look
 	look.hairColor = pick(raw.hairColor, #C.HairColors) or 1
 	look.outfit = pick(raw.outfit, #Character.outfits(raceId)) or 1
 	look.form = pick(raw.form, #Config.HollowForms) or 1
+	look.clan = if Lineage.find("clan", raw.clan) then raw.clan else nil
+	look.release = if Lineage.find("release", raw.release) then raw.release else nil
 	return look
 end
 
@@ -66,6 +71,14 @@ function Character.describe(look: Look, raceId: string): { [string]: string }
 	}
 	if raceId == "Hollow" then
 		out.HollowForm = Config.HollowForms[look.form].Id
+	end
+	local clan = Lineage.find("clan", look.clan)
+	local release = Lineage.find("release", look.release)
+	if clan then
+		out.Clan = clan.Name
+	end
+	if release then
+		out.Release = release.Name
 	end
 	return out
 end

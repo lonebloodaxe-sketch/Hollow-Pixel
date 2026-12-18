@@ -491,12 +491,54 @@ Config.HollowForms = {
 	},
 }
 
+-- Clan lineage and weapon release, rolled in customization. Both are
+-- original. Weight: relative chance within the table. Bonus uses the same
+-- fields as Config.HollowForms (Hp, Sp, SpRegen, Power, Crit, Evade, Drain).
+-- A release replaces the race's Release in combat: Multiplier and Turns
+-- while released, and its own Finisher. Rerolls are client-side for the
+-- session (nothing is saved); FreeRerolls are given at character creation,
+-- more come from the Shop.
+Config.Lineage = {
+	FreeRerolls = 3,
+	RollTime = 0.8, -- seconds of name-cycling before a roll lands
+	Rarities = {
+		Common = { Name = "COMMON", Color = Color3.fromRGB(190, 190, 200) },
+		Rare = { Name = "RARE", Color = Color3.fromRGB(90, 170, 255) },
+		Epic = { Name = "EPIC", Color = Color3.fromRGB(190, 110, 255) },
+		Legendary = { Name = "LEGENDARY", Color = Color3.fromRGB(255, 196, 40) },
+	},
+	Clans = {
+		{ Id = "Ashvale", Name = "ASHVALE", Rarity = "Common", Weight = 20, Bonus = { Hp = 10 }, Text = "+10 HP" },
+		{ Id = "Kitewind", Name = "KITEWIND", Rarity = "Common", Weight = 20, Bonus = { Evade = 0.05 }, Text = "+5% EVADE" },
+		{ Id = "Emberwake", Name = "EMBERWAKE", Rarity = "Common", Weight = 20, Bonus = { Power = 0.05 }, Text = "+5% DAMAGE" },
+		{ Id = "Greymoor", Name = "GREYMOOR", Rarity = "Rare", Weight = 10, Bonus = { Hp = 20, Sp = 5 }, Text = "+20 HP, +5 SP" },
+		{ Id = "Silverthorn", Name = "SILVERTHORN", Rarity = "Rare", Weight = 10, Bonus = { Crit = 0.1 }, Text = "+10% CRIT" },
+		{ Id = "Hollowbane", Name = "HOLLOWBANE", Rarity = "Rare", Weight = 10, Bonus = { Power = 0.1 }, Text = "+10% DAMAGE" },
+		{ Id = "Nightveil", Name = "NIGHTVEIL", Rarity = "Epic", Weight = 4.5, Bonus = { Evade = 0.1, Crit = 0.05 }, Text = "+10% EVADE, +5% CRIT" },
+		{ Id = "Stormcrest", Name = "STORMCREST", Rarity = "Epic", Weight = 4.5, Bonus = { Power = 0.15, SpRegen = 2 }, Text = "+15% DAMAGE, +2 SP A TURN" },
+		{ Id = "Skyrend", Name = "SKYREND", Rarity = "Legendary", Weight = 1, Bonus = { Power = 0.2, Hp = 20, Crit = 0.1 }, Text = "+20% DAMAGE, +20 HP, +10% CRIT" },
+	},
+	Releases = {
+		{ Id = "StoneFang", Name = "STONE FANG", Rarity = "Common", Weight = 20, Multiplier = 1.4, Turns = 3, Finisher = { Name = "FANG BREAK", Damage = { 38, 46 } } },
+		{ Id = "RiverCut", Name = "RIVER CUT", Rarity = "Common", Weight = 20, Multiplier = 1.3, Turns = 4, Finisher = { Name = "UNDERTOW", Damage = { 36, 44 } } },
+		{ Id = "AshBloom", Name = "ASH BLOOM", Rarity = "Common", Weight = 20, Multiplier = 1.5, Turns = 2, Finisher = { Name = "CINDER PETALS", Damage = { 40, 48 } } },
+		{ Id = "CinderCoil", Name = "CINDER COIL", Rarity = "Rare", Weight = 10, Multiplier = 1.5, Turns = 3, Finisher = { Name = "COIL BURST", Damage = { 44, 52 } } },
+		{ Id = "FrostLily", Name = "FROST LILY", Rarity = "Rare", Weight = 10, Multiplier = 1.4, Turns = 4, Finisher = { Name = "WHITE BLOSSOM", Damage = { 42, 50 } } },
+		{ Id = "GaleSpire", Name = "GALE SPIRE", Rarity = "Rare", Weight = 10, Multiplier = 1.6, Turns = 2, Finisher = { Name = "SKY PIERCER", Damage = { 46, 54 } } },
+		{ Id = "ThunderLotus", Name = "THUNDER LOTUS", Rarity = "Epic", Weight = 4.5, Multiplier = 1.6, Turns = 3, Finisher = { Name = "STORM BLOOM", Damage = { 50, 58 } } },
+		{ Id = "VoidMirror", Name = "VOID MIRROR", Rarity = "Epic", Weight = 4.5, Multiplier = 1.5, Turns = 4, Finisher = { Name = "SHATTERED SKY", Damage = { 48, 56 } } },
+		{ Id = "HeavensEdge", Name = "HEAVEN'S EDGE", Rarity = "Legendary", Weight = 1, Multiplier = 1.8, Turns = 3, Finisher = { Name = "FINAL HORIZON", Damage = { 56, 64 } } },
+	},
+}
+
 -- Control hints shown at the bottom of the menus.
 Config.Hints = {
 	Race = "< > CHOOSE    ENTER / A  SELECT",
 	RaceSelected = "ENTER / A  CONFIRM    BACKSPACE / B  BACK",
 	Customize = "^ v TAB    < > PICK    ENTER / A  CONFIRM    BACKSPACE / B  RACE",
 	Evolve = "^ v TAB    < > PICK    ENTER / A  CONFIRM",
+	Menu = "^ v CHOOSE    ENTER / A  SELECT",
+	Dialogue = "ENTER / A / CLICK  NEXT",
 }
 
 return Config
