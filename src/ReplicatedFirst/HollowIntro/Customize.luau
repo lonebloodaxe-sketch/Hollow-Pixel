@@ -266,7 +266,7 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 	end
 
 	---------------------------------------------------------------- panel
-	local menu, menuStroke = Stage.panel(scene, UDim2.fromScale(0.04, 0.07), UDim2.fromScale(0.42, 0.84), 6)
+	local menu, menuStroke = Stage.panel(scene, UDim2.fromScale(0.04, 0.1), UDim2.fromScale(0.42, 0.82), 6)
 	menu.BackgroundTransparency = 0.15
 	menuStroke.Color = Color3.fromRGB(90, 90, 102)
 	local heading = Stage.label(menu, if evolving then "YOUR " .. (race.Evolution or "ARRANCAR") .. " FORM" elseif isHollow then "CHOOSE YOUR BEAST" else "CREATE YOUR CHARACTER", UDim2.fromScale(0.05, 0.03), UDim2.fromScale(0.9, 0.04), P.White, 7)
@@ -348,12 +348,16 @@ function Customize.run(stage: any, raceIndex: number, startLook: Character.Look?
 		local tab = tabs[tabIndex]
 		local layout = Instance.new("UIGridLayout")
 		layout.CellPadding = UDim2.fromScale(0.03, 0.03)
-		layout.CellSize = UDim2.fromScale(1 / tab.columns - 0.03, 1)
+		-- Cells fit both the grid's width and its height, so every row stays
+		-- inside the grid area.
+		local rows = math.ceil(tab.count / tab.columns)
+		layout.CellSize = UDim2.fromScale(1 / tab.columns - 0.03, 1 / rows - 0.03)
 		layout.SortOrder = Enum.SortOrder.LayoutOrder
 		layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
 		layout.Parent = grid
 		local square = Instance.new("UIAspectRatioConstraint")
 		square.AspectRatio = 1
+		square.AspectType = Enum.AspectType.FitWithinMaxSize
 		square.Parent = layout
 		for i = 1, tab.count do
 			local cell = Instance.new("TextButton")

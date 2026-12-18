@@ -188,7 +188,8 @@ local function runEncounter(enemy: any): string
 	end)
 
 	-- Boss panel (top-left) and intent (top-right).
-	local bossPanel = Stage.panel(scene, UDim2.fromScale(0.03, 0.04), UDim2.fromScale(0.34, 0.1), 12)
+	-- Kept clear of Roblox's own buttons in the top-left corner.
+	local bossPanel = Stage.panel(scene, UDim2.fromScale(0.12, 0.04), UDim2.fromScale(0.34, 0.1), 12)
 	Stage.label(bossPanel, enemy.Name, UDim2.fromScale(0.04, 0.12), UDim2.fromScale(0.6, 0.28), P.Gold, 13)
 	local guardTag = Stage.label(bossPanel, "GUARD", UDim2.fromScale(0.7, 0.12), UDim2.fromScale(0.26, 0.28), P.RivalBlade, 13)
 	guardTag.TextXAlignment = Enum.TextXAlignment.Right

@@ -422,7 +422,7 @@ Config.Character = {
 		Shinigami = {
 			{ Name = "DUTY ROBE", Image = "rbxassetid://128567989103628" },
 			{ Name = "GUARD COAT", Image = "rbxassetid://105780078436771" },
-			{ Name = "WANDERER", Image = "rbxassetid://83270261384906" },
+			{ Name = "WANDERER", Image = "rbxassetid://122245757245733" },
 		},
 		Hollow = {
 			{ Name = "ARRANCAR WHITE", Image = "rbxassetid://81866934206727" },
