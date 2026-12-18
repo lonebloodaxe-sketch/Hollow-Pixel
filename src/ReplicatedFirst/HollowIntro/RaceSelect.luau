@@ -32,7 +32,7 @@ function RaceSelect.backdrop(parent: GuiObject, kind: string, z: number): Frame
 	if kind == "City" then
 		Stage.gradient(bg, P.Night, P.SpiritDeep)
 		local moon = Pixel.sprite(Pixel.circle(16, "W", "b"), C, bg)
-		Stage.place(moon, Vector2.new(0.5, 0.5), UDim2.fromScale(0.72, 0.22), UDim2.fromScale(0.4, 0.22), z)
+		Stage.place(moon, Vector2.new(0.5, 0.5), UDim2.fromScale(0.88, 0.12), UDim2.fromScale(0.4, 0.16), z)
 		local ruins = Pixel.sprite(Pixel.ruins(40, 14, 3), Pixel.colorsWith(C, {
 			G = Color3.fromRGB(120, 124, 140),
 			x = Color3.fromRGB(80, 84, 100),
@@ -41,7 +41,7 @@ function RaceSelect.backdrop(parent: GuiObject, kind: string, z: number): Frame
 	elseif kind == "Desert" then
 		Stage.gradient(bg, Color3.fromRGB(6, 4, 10), Color3.fromRGB(50, 10, 30))
 		local moon = Pixel.sprite(Pixel.crescent(16, "W", "b"), C, bg)
-		Stage.place(moon, Vector2.new(0.5, 0.5), UDim2.fromScale(0.3, 0.2), UDim2.fromScale(0.35, 0.2), z)
+		Stage.place(moon, Vector2.new(0.5, 0.5), UDim2.fromScale(0.1, 0.12), UDim2.fromScale(0.35, 0.15), z)
 		local dunes = Pixel.sprite(Pixel.dunes(40, 14, 5), C, bg)
 		Stage.place(dunes, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 1), UDim2.fromScale(1.05, 0.5), z)
 	elseif kind == "Spire" then
@@ -283,7 +283,7 @@ function RaceSelect.run(stage: any, startIndex: number?): number
 
 	for i, race in races do
 		local x = gap + (i - 1) * (width + gap)
-		local basePos = UDim2.fromScale(x, 0.18)
+		local basePos = UDim2.fromScale(x, 0.2)
 		local root, stroke = Stage.panel(scene, basePos, UDim2.fromScale(width, 0.62), 4)
 		root.BackgroundTransparency = 0.35
 		root.BackgroundColor3 = Color3.fromRGB(8, 8, 14)
@@ -309,7 +309,7 @@ function RaceSelect.run(stage: any, startIndex: number?): number
 		end
 
 		-- SELECTED tag and corner brackets (shown once selected).
-		local tag = Stage.label(scene, "SELECTED", UDim2.fromScale(x + width / 2, 0.152), UDim2.fromScale(width * 0.5, 0.028), P.Black, 9)
+		local tag = Stage.label(scene, "SELECTED", UDim2.fromScale(x + width / 2, 0.172), UDim2.fromScale(width * 0.5, 0.028), P.Black, 9)
 		tag.AnchorPoint = Vector2.new(0.5, 1)
 		tag.TextXAlignment = Enum.TextXAlignment.Center
 		tag.BackgroundColor3 = race.Accent
@@ -325,7 +325,7 @@ function RaceSelect.run(stage: any, startIndex: number?): number
 			local b = Instance.new("Frame")
 			b.BackgroundTransparency = 1
 			b.AnchorPoint = corner
-			b.Position = UDim2.new(x + corner.X * width, (corner.X * 2 - 1) * 8, 0.16 + corner.Y * 0.62, (corner.Y * 2 - 1) * 8) -- around the lifted card
+			b.Position = UDim2.new(x + corner.X * width, (corner.X * 2 - 1) * 8, 0.18 + corner.Y * 0.62, (corner.Y * 2 - 1) * 8) -- around the lifted card
 			b.Size = UDim2.fromOffset(18, 18)
 			b.ZIndex = 9
 			b.Visible = false

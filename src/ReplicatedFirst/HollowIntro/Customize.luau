@@ -147,13 +147,13 @@ function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): 
 	pedestalStroke.Thickness = 2
 	pedestalStroke.Parent = pedestal
 
-	local raceLabel = Stage.label(scene, race.Name, UDim2.fromScale(stageCenter, 0.9), UDim2.fromScale(0.3, 0.032), accent, 6)
+	local raceLabel = Stage.label(scene, race.Name, UDim2.fromScale(stageCenter, 0.875), UDim2.fromScale(0.3, 0.03), accent, 6)
 	raceLabel.AnchorPoint = Vector2.new(0.5, 0.5)
 	raceLabel.TextXAlignment = Enum.TextXAlignment.Center
 	local raceStroke = Instance.new("UIStroke")
 	raceStroke.Thickness = 2
 	raceStroke.Parent = raceLabel
-	local raceTag = Stage.label(scene, race.Tagline, UDim2.fromScale(stageCenter, 0.94), UDim2.fromScale(0.34, 0.016), P.Bone, 6)
+	local raceTag = Stage.label(scene, race.Tagline, UDim2.fromScale(stageCenter, 0.91), UDim2.fromScale(0.34, 0.016), P.Bone, 6)
 	raceTag.AnchorPoint = Vector2.new(0.5, 0.5)
 	raceTag.TextXAlignment = Enum.TextXAlignment.Center
 
@@ -407,7 +407,7 @@ function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): 
 	confirmRow.hit.Activated:Connect(confirm)
 	rows[confirmIndex] = confirmRow
 
-	local hint = Stage.label(scene, Config.Hints.Customize, UDim2.fromScale(0.5, 0.965), UDim2.fromScale(0.86, 0.018), P.Bone, 10)
+	local hint = Stage.label(scene, Config.Hints.Customize, UDim2.fromScale(0.5, 0.968), UDim2.fromScale(0.86, 0.016), P.Bone, 10)
 	hint.AnchorPoint = Vector2.new(0.5, 0.5)
 	hint.TextXAlignment = Enum.TextXAlignment.Center
 

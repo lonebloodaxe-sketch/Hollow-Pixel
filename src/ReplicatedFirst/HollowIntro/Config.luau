@@ -295,9 +295,9 @@ Config.Sprites.Sovereign = {
 -- there in order. Add or remove entries to change the number of exchanges.
 Config.Clash = {
 	Exchanges = {
-		Vector2.new(0.52, 0.36),
-		Vector2.new(0.3, 0.24),
-		Vector2.new(0.7, 0.5),
+		Vector2.new(0.52, 0.42),
+		Vector2.new(0.32, 0.4),
+		Vector2.new(0.68, 0.52),
 	},
 	HeroHome = UDim2.fromScale(0.27, 0.62),
 	RivalHome = UDim2.fromScale(0.76, 0.56),

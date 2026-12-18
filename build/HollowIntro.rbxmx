@@ -644,7 +644,7 @@ AvatarArt.Hair = {
 		"..khhhhhhhhk..",
 		".khhHhhhhhhhk.",
 		"khhHhhhhhhhhhk",
-		".kHhhhkhhkhhkk",
+		".kHhhhhhhhhhkk",
 		".kHhk.........",
 		"..kHk.........",
 		"...k..........",
@@ -655,8 +655,8 @@ AvatarArt.Hair = {
 		".khhHhhhhhhhk..",
 		"khhHhhhhhhhhhk.",
 		"khHhhhhhhhhk...",
-		"kHhhhhkk.......",
-		"kHhhkk.........",
+		"kHhhk..........",
+		"kHhk...........",
 		"kHhk...........",
 		"kHk............",
 		".k.............",
@@ -707,7 +707,9 @@ AvatarArt.Coat = {
 			".......kCccck..kcccccck.......",
 			".......kCccck...kcccccck......",
 			"......kCccck....kcccccck......",
-			"......kkkkkk.....kkkkkkk......",
+			"......kCccck.....kccccck......",
+			"......kaaak......kaaaaak......",
+			"......kkkkk.......kkkkkk......",
 		} },
 	Windup = { At = Vector2.new(0, 20), Rows = {
 			".....kCcccccccccccck..........",
@@ -717,7 +719,9 @@ AvatarArt.Coat = {
 			".....kCcccck..kccccccck.......",
 			".....kCcccck...kccccccck......",
 			"....kCcccck....kcccccccck.....",
-			"....kkkkkkk.....kkkkkkkkk.....",
+			"....kCcccck.....kccccccck.....",
+			"...kaaaaak......kaaaaaaaak....",
+			"...kkkkkkk.......kkkkkkkkk....",
 		} },
 	Strike = { At = Vector2.new(0, 20), Rows = {
 			"......kCcccccccccccck.........",
@@ -727,7 +731,9 @@ AvatarArt.Coat = {
 			".....kCccccck..kccccccccck....",
 			"....kCcccccck...kccccccccck...",
 			"...kCcccccck....kccccccccck...",
-			"...kkkkkkkkk.....kkkkkkkkkk...",
+			"...kCcccccck.....kcccccccck...",
+			"..kaaaaaaak......kaaaaaaaaak..",
+			"..kkkkkkkkk.......kkkkkkkkkk..",
 		} },
 }
 
@@ -1711,9 +1717,9 @@ Config.Sprites.Sovereign = {
 -- there in order. Add or remove entries to change the number of exchanges.
 Config.Clash = {
 	Exchanges = {
-		Vector2.new(0.52, 0.36),
-		Vector2.new(0.3, 0.24),
-		Vector2.new(0.7, 0.5),
+		Vector2.new(0.52, 0.42),
+		Vector2.new(0.32, 0.4),
+		Vector2.new(0.68, 0.52),
 	},
 	HeroHome = UDim2.fromScale(0.27, 0.62),
 	RivalHome = UDim2.fromScale(0.76, 0.56),
@@ -1980,13 +1986,13 @@ function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): 
 	pedestalStroke.Thickness = 2
 	pedestalStroke.Parent = pedestal
 
-	local raceLabel = Stage.label(scene, race.Name, UDim2.fromScale(stageCenter, 0.9), UDim2.fromScale(0.3, 0.032), accent, 6)
+	local raceLabel = Stage.label(scene, race.Name, UDim2.fromScale(stageCenter, 0.875), UDim2.fromScale(0.3, 0.03), accent, 6)
 	raceLabel.AnchorPoint = Vector2.new(0.5, 0.5)
 	raceLabel.TextXAlignment = Enum.TextXAlignment.Center
 	local raceStroke = Instance.new("UIStroke")
 	raceStroke.Thickness = 2
 	raceStroke.Parent = raceLabel
-	local raceTag = Stage.label(scene, race.Tagline, UDim2.fromScale(stageCenter, 0.94), UDim2.fromScale(0.34, 0.016), P.Bone, 6)
+	local raceTag = Stage.label(scene, race.Tagline, UDim2.fromScale(stageCenter, 0.91), UDim2.fromScale(0.34, 0.016), P.Bone, 6)
 	raceTag.AnchorPoint = Vector2.new(0.5, 0.5)
 	raceTag.TextXAlignment = Enum.TextXAlignment.Center
 
@@ -2240,7 +2246,7 @@ function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): 
 	confirmRow.hit.Activated:Connect(confirm)
 	rows[confirmIndex] = confirmRow
 
-	local hint = Stage.label(scene, Config.Hints.Customize, UDim2.fromScale(0.5, 0.965), UDim2.fromScale(0.86, 0.018), P.Bone, 10)
+	local hint = Stage.label(scene, Config.Hints.Customize, UDim2.fromScale(0.5, 0.968), UDim2.fromScale(0.86, 0.016), P.Bone, 10)
 	hint.AnchorPoint = Vector2.new(0.5, 0.5)
 	hint.TextXAlignment = Enum.TextXAlignment.Center
 
@@ -2582,7 +2588,7 @@ function RaceSelect.backdrop(parent: GuiObject, kind: string, z: number): Frame
 	if kind == "City" then
 		Stage.gradient(bg, P.Night, P.SpiritDeep)
 		local moon = Pixel.sprite(Pixel.circle(16, "W", "b"), C, bg)
-		Stage.place(moon, Vector2.new(0.5, 0.5), UDim2.fromScale(0.72, 0.22), UDim2.fromScale(0.4, 0.22), z)
+		Stage.place(moon, Vector2.new(0.5, 0.5), UDim2.fromScale(0.88, 0.12), UDim2.fromScale(0.4, 0.16), z)
 		local ruins = Pixel.sprite(Pixel.ruins(40, 14, 3), Pixel.colorsWith(C, {
 			G = Color3.fromRGB(120, 124, 140),
 			x = Color3.fromRGB(80, 84, 100),
@@ -2591,7 +2597,7 @@ function RaceSelect.backdrop(parent: GuiObject, kind: string, z: number): Frame
 	elseif kind == "Desert" then
 		Stage.gradient(bg, Color3.fromRGB(6, 4, 10), Color3.fromRGB(50, 10, 30))
 		local moon = Pixel.sprite(Pixel.crescent(16, "W", "b"), C, bg)
-		Stage.place(moon, Vector2.new(0.5, 0.5), UDim2.fromScale(0.3, 0.2), UDim2.fromScale(0.35, 0.2), z)
+		Stage.place(moon, Vector2.new(0.5, 0.5), UDim2.fromScale(0.1, 0.12), UDim2.fromScale(0.35, 0.15), z)
 		local dunes = Pixel.sprite(Pixel.dunes(40, 14, 5), C, bg)
 		Stage.place(dunes, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 1), UDim2.fromScale(1.05, 0.5), z)
 	elseif kind == "Spire" then
@@ -2833,7 +2839,7 @@ function RaceSelect.run(stage: any, startIndex: number?): number
 
 	for i, race in races do
 		local x = gap + (i - 1) * (width + gap)
-		local basePos = UDim2.fromScale(x, 0.18)
+		local basePos = UDim2.fromScale(x, 0.2)
 		local root, stroke = Stage.panel(scene, basePos, UDim2.fromScale(width, 0.62), 4)
 		root.BackgroundTransparency = 0.35
 		root.BackgroundColor3 = Color3.fromRGB(8, 8, 14)
@@ -2859,7 +2865,7 @@ function RaceSelect.run(stage: any, startIndex: number?): number
 		end
 
 		-- SELECTED tag and corner brackets (shown once selected).
-		local tag = Stage.label(scene, "SELECTED", UDim2.fromScale(x + width / 2, 0.152), UDim2.fromScale(width * 0.5, 0.028), P.Black, 9)
+		local tag = Stage.label(scene, "SELECTED", UDim2.fromScale(x + width / 2, 0.172), UDim2.fromScale(width * 0.5, 0.028), P.Black, 9)
 		tag.AnchorPoint = Vector2.new(0.5, 1)
 		tag.TextXAlignment = Enum.TextXAlignment.Center
 		tag.BackgroundColor3 = race.Accent
@@ -2875,7 +2881,7 @@ function RaceSelect.run(stage: any, startIndex: number?): number
 			local b = Instance.new("Frame")
 			b.BackgroundTransparency = 1
 			b.AnchorPoint = corner
-			b.Position = UDim2.new(x + corner.X * width, (corner.X * 2 - 1) * 8, 0.16 + corner.Y * 0.62, (corner.Y * 2 - 1) * 8) -- around the lifted card
+			b.Position = UDim2.new(x + corner.X * width, (corner.X * 2 - 1) * 8, 0.18 + corner.Y * 0.62, (corner.Y * 2 - 1) * 8) -- around the lifted card
 			b.Size = UDim2.fromOffset(18, 18)
 			b.ZIndex = 9
 			b.Visible = false
