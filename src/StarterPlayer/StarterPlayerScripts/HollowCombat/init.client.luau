@@ -1,6 +1,6 @@
 -- Hollow Pixel: turn-based combat prototype, "First Encounter".
 -- Starts after the intro (player attribute IntroFinished) and uses the race
--- and colours picked there. The rules live in CombatEngine (pure Luau),
+-- and the universal avatar look picked there. The rules live in CombatEngine (pure Luau),
 -- numbers in CombatConfig; this script is only the screen and playback.
 -- Client-side only: no server validation, nothing is saved.
 
@@ -17,6 +17,7 @@ local Config = require(introFolder:WaitForChild("Config"))
 local Pixel = require(introFolder:WaitForChild("Pixel"))
 local Stage = require(introFolder:WaitForChild("Stage"))
 local Battle = require(introFolder:WaitForChild("Battle"))
+local Avatar = require(introFolder:WaitForChild("Avatar"))
 
 local P = Config.Palette
 local C = Config.SpriteColors
@@ -44,22 +45,15 @@ local function raceById(id: string?): any
 end
 
 local race = raceById(player:GetAttribute("Race"))
-local look: { [string]: Color3 } = {}
+local look = Avatar.defaultLook()
 local custom = player:GetAttribute("Customization")
 if typeof(custom) == "string" then
 	local ok, data = pcall(HttpService.JSONDecode, HttpService, custom)
-	if ok and type(data) == "table" and type(data.colors) == "table" then
-		for key, hex in data.colors do
-			if type(hex) == "string" and #hex == 7 then
-				local okColor, color = pcall(Color3.fromHex, hex)
-				if okColor then
-					look[key] = color
-				end
-			end
-		end
+	if ok and type(data) == "table" then
+		look = Avatar.sanitize(data.look)
 	end
 end
-local aura = look.aura or race.Accent
+local aura: Color3 = race.Accent
 local raceRules = CombatConfig.Races[race.Id]
 
 local function setCoreGui(enabled: boolean)
@@ -111,25 +105,20 @@ local function runEncounter(): string
 	-- Fighters.
 	local playerPos = UDim2.fromScale(0.26, 0.66)
 	local bossPos = UDim2.fromScale(0.76, 0.66)
+	local playerAvatar: Avatar.Controller
 	local playerSprite: GuiObject
 
+	-- The same universal avatar for every race. Released, its outline
+	-- burns in the race colour instead of swapping the body.
 	local function buildPlayerSprite(released: boolean)
-		if playerSprite then
-			playerSprite:Destroy()
+		if playerAvatar then
+			playerAvatar:destroy()
 		end
-		local spriteName = race.Sprite
-		local colors = Pixel.colorsWith(race.Colors, look)
-		local tint: Color3? = nil
-		if released then
-			spriteName = raceRules.ReleasedSprite or spriteName
-			colors = Pixel.colorsWith(colors, raceRules.ReleasedColors)
-			-- Illustrated races without a released image glow in their aura.
-			if Stage.hasImage(spriteName) and not raceRules.ReleasedSprite then
-				tint = aura:Lerp(Color3.new(1, 1, 1), 0.55)
-			end
-		end
-		playerSprite = Stage.character(spriteName, { colors = colors, face = "right", tint = tint })
-		Stage.placeCharacter(playerSprite, scene, Vector2.new(0.5, 1), playerPos, 0.3, 7)
+		local overrides = if released then { k = aura, S = aura:Lerp(Color3.new(1, 1, 1), 0.3) } else nil
+		playerAvatar = Avatar.new(look, overrides)
+		playerSprite = playerAvatar.root
+		playerSprite.Parent = scene
+		Stage.place(playerSprite, Vector2.new(0.5, 1), playerPos, UDim2.fromScale(1, 0.32), 7)
 	end
 	buildPlayerSprite(false)
 
@@ -281,6 +270,7 @@ local function runEncounter(): string
 			end
 			if e.kind == "damage" and e.target == "boss" then
 				local fx = raceRules.Fx and raceRules.Fx[currentAction or "Strike"] or (raceRules.Fx and raceRules.Fx.Strike)
+				playerAvatar:slash()
 				if not fx or fx.kind == "slash" then
 					lunge(playerSprite, playerPos, UDim2.fromScale(0.6, 0.66))
 				end
@@ -290,6 +280,7 @@ local function runEncounter(): string
 				stage:shake(0.25, 8)
 			elseif e.kind == "blocked" then
 				local fx = raceRules.Fx and raceRules.Fx[currentAction or "Strike"] or (raceRules.Fx and raceRules.Fx.Strike)
+				playerAvatar:slash()
 				if not fx or fx.kind == "slash" then
 					lunge(playerSprite, playerPos, UDim2.fromScale(0.6, 0.66))
 				end

@@ -7,10 +7,17 @@
 local Config = {}
 
 Config.Title = "HOLLOW PIXEL"
-Config.Subtitle = "TURN-BASED COMBAT"
+Config.Subtitle = "A TURN-BASED SPIRIT RPG"
+Config.TitlePrompt = "PRESS ANY KEY"
 
--- Original cast of the opening fight.
-Config.HeroName = "KAZE"
+-- Original cast of the opening. The intro is about KAZEA; the player's own
+-- character is created afterwards (race, then the universal avatar).
+Config.HeroName = "KAZEA"
+Config.HeroEpithet = "THE EDGE OF THE STORM"
+Config.RivalEpithet = "HE WHO WAS WAITING"
+Config.ClashLabel = "CLASH"
+Config.ClashHint = "ENTER / A / CLICK"
+Config.ClosingLine = "THE STORM REMEMBERS THIS CLASH."
 Config.RivalName = "THE SOVEREIGN"
 Config.ReleaseWord = "RELEASE"
 
@@ -40,10 +47,12 @@ Config.Images = {
 	Reaper = "rbxassetid://71480025137253",
 	ReaperReleased = "rbxassetid://75373043990630",
 	Sovereign = "rbxassetid://136797786629505",
-	Hollow = "rbxassetid://121887768683376",
-	Arrancar = "rbxassetid://75291483729568",
-	Quincy = "rbxassetid://92469078600370",
-	Ruins = "rbxassetid://119751266561805", -- 16:9 battle background
+	Ruins = "rbxassetid://119751266561805", -- 16:9 illustrated map: title + combat
+	SkyRain = "rbxassetid://89187287541671", -- 16:9 illustrated rainy sky over the ruins: the clash
+	-- Race emblems (transparent). Race select shows these, never characters.
+	EmblemShinigami = "rbxassetid://106245672114441",
+	EmblemHollow = "rbxassetid://112334077371512",
+	EmblemArrancar = "rbxassetid://100403816722129",
 	-- Attack effects (transparent images), animated in code.
 	FxSlash = "rbxassetid://96412240681429", -- sword arc
 	FxCrescent = "rbxassetid://112263087863570", -- flying crimson crescent wave
@@ -57,6 +66,10 @@ Config.Images = {
 -- Anything not listed is treated as 1024 x 1024.
 Config.ImageSizes = {
 	Ruins = Vector2.new(1376, 768),
+	SkyRain = Vector2.new(1376, 768),
+	EmblemShinigami = Vector2.new(1254, 1254),
+	EmblemHollow = Vector2.new(1254, 1254),
+	EmblemArrancar = Vector2.new(1254, 1254),
 	FxSlash = Vector2.new(1672, 941),
 	FxCrescent = Vector2.new(1536, 1024),
 	FxArrow = Vector2.new(1672, 941),
@@ -76,9 +89,6 @@ Config.ImageFacing = {
 	Reaper = "right",
 	ReaperReleased = "right",
 	Sovereign = "left",
-	Hollow = "left",
-	Arrancar = "left",
-	Quincy = "right",
 }
 
 -- Optional server hook. If a RemoteEvent with this name exists in
@@ -88,16 +98,21 @@ Config.SubmitRemoteName = "SubmitCharacter"
 
 -- Seconds.
 Config.Timing = {
-	TitleStamp = 1.2, -- letters stamping in
-	TitleHold = 2.2, -- title held before the cut (any key shortens it)
 	CutToBlack = 0.7,
-	Reveal = 3.0, -- hero hanging above the ruins in the rain
-	RivalArrives = 1.6,
-	BlockedStrike = 1.5,
-	Release = 2.2,
-	FlashStep = 1.3,
-	FinalClash = 2.2,
+	TitleFade = 1.6, -- title fading in over the map
+	TitleHold = 2.4, -- held before the prompt appears
+	TitlePromptMax = 6, -- the title moves on by itself after this
+	SkyReveal = 1.4, -- black opening onto the rainy sky
+	HeroArrive = 1.0, -- KAZEA flash-steps in
+	NameCard = 2.0, -- name card held
+	RivalArrives = 1.8,
+	ClashPromptAuto = 15, -- CLASH presses itself after this (never stuck)
+	ClashButton = 0.55, -- the button's own cut animation
+	Exchange = 0.42, -- one flash-step exchange above the ruins
+	Release = 1.6,
+	FinalClash = 2.0,
 	WhiteOut = 0.9,
+	Closing = 2.2, -- closing line on white before race select
 	MenuTween = 0.25, -- focus / panel tweens in race select and customize
 	ScreenFade = 0.5, -- fades between race select and customize
 }
@@ -167,13 +182,11 @@ Config.SpriteColors = {
 	D = P.Roof,
 	x = P.WallShade,
 	n = P.Sand,
-	E = Color3.fromRGB(60, 120, 230), -- Quincy trim
-	A = Color3.fromRGB(170, 230, 255), -- bow of light
 }
 
 Config.Sprites = {}
 
--- KAZE, the player's swordsman: black robe, white sash, blade held low.
+-- KAZEA, the opening's swordsman: black robe, white sash, blade held low.
 Config.Sprites.Reaper = {
 	"....hhhh......",
 	"...hhhhhh.....",
@@ -197,7 +210,7 @@ Config.Sprites.Reaper = {
 	".www....www...",
 }
 
--- KAZE mid-strike, blade thrust forward.
+-- KAZEA mid-strike, blade thrust forward.
 Config.Sprites.ReaperStrike = {
 	"....hhhh..........",
 	"...hhhhhh.........",
@@ -221,7 +234,7 @@ Config.Sprites.ReaperStrike = {
 	"ww.........ww.....",
 }
 
--- KAZE released: white hair, tattered white half-cape with crimson lining,
+-- KAZEA released: white hair, tattered white half-cape with crimson lining,
 -- blade burning crimson. Kept distinct from any existing anime design.
 Config.Sprites.ReaperReleased = {
 	"...WWWWW.......",
@@ -277,157 +290,122 @@ Config.Sprites.Sovereign = {
 	"...kk......kk.....",
 }
 
--- A masked hollow (race card + preview).
-Config.Sprites.Hollow = {
-	"....WWWWWWWW....",
-	"...WWWWWWWWWW...",
-	"..WWkkWWWWkkWW..",
-	"..WWkYWWWWYkWW..",
-	"..WWWWWWWWWWWW..",
-	"..WRWWWWWWWWRW..",
-	"...WkWkWkWkWW...",
-	"....kkkkkkkk....",
-	"..kkkkkkkkkkkk..",
-	".kkkk.kkkk.kkkk.",
-	"kkk...kkkk...kkk",
-	"Wk....kkkk....kW",
-	"W.....kk.kk....W",
-	"......kk..kk....",
+-- Where the clash happens: each flash-step exchange is a meeting point on
+-- screen (0-1) above the ruins. KAZEA and THE SOVEREIGN vanish and collide
+-- there in order. Add or remove entries to change the number of exchanges.
+Config.Clash = {
+	Exchanges = {
+		Vector2.new(0.52, 0.36),
+		Vector2.new(0.3, 0.24),
+		Vector2.new(0.7, 0.5),
+	},
+	HeroHome = UDim2.fromScale(0.27, 0.62),
+	RivalHome = UDim2.fromScale(0.76, 0.56),
+	HeroHeight = 0.28,
+	RivalHeight = 0.36,
 }
 
--- An arrancar: mask fragment on the left of the face, white uniform,
--- hollow hole in the chest, black sash.
-Config.Sprites.Arrancar = {
-	"....hhhh......",
-	"...hhhhhh.....",
-	"..hWWWsssh....",
-	"...WRWsks.....",
-	"...WWWsss.....",
-	"....WWss......",
-	"...wwwwww.....",
-	"..wwwwwwww....",
-	".wwwwddwwww...",
-	".ww.wddww.ww..",
-	".ww.wwwww.ww..",
-	".ss.BBBBB.ss..",
-	"....wwwww.....",
-	"...wwwwwww....",
-	"...wwwwwww....",
-	"...www.www....",
-	"...www.www....",
-	"...ww...ww....",
-	"...BB...BB....",
-	"..BBB...BBB...",
-}
-
--- A quincy: white coat with blue trim, bow of light in the right hand.
-Config.Sprites.Quincy = {
-	"....hhhh......",
-	"...hhhhhh....A",
-	"..hhssssh...A.",
-	"...skssks...A.",
-	"....ssss....A.",
-	"...WWEEWW...A.",
-	"..WWWEEWWWssA.",
-	".WWWWWEWWWW.A.",
-	".WW.WWWW.WW.A.",
-	".Ws.WWWW.....A",
-	"....WWWW......",
-	"...WWWWWW.....",
-	"...WEWWWEW....",
-	"..WWWWWWWWW...",
-	"..WWWWWWWWW...",
-	"..WEW..WEW....",
-	"..WWW..WWW....",
-	"..WW....WW....",
-	"..EE....EE....",
-	".EEE....EEE...",
-}
-
--- Races offered after the intro. Exactly these three.
--- Sprite: key in Config.Sprites. Colors: sprite colour overrides for this
--- race's default look. Accent: the colour its card lights up with.
--- Options: what customization can change, each a sprite colour key with a
--- list of choices. "aura" is special: it tints particles and the backdrop.
+-- Races offered after the intro. Exactly these three. The race UI shows
+-- only the emblem image, light, fog and particles: no characters.
+-- Emblem: key in Config.Images. Accent: the colour the screen lights with.
+-- Backdrop: the environment drawn behind the race (RaceSelect.backdrop).
 Config.Races = {
 	{
 		Id = "Shinigami",
 		Name = "SHINIGAMI",
 		Tagline = "BLADE-BEARER OF THE SOUL CITY",
-		Sprite = "Reaper",
+		Lines = { "DISCIPLINED SWORDPLAY", "SPIRIT-BLADE RELEASE" },
+		Emblem = "EmblemShinigami",
 		Accent = P.Spirit,
 		Backdrop = "City",
-		Colors = {},
-		Options = {
-			{ Name = "HAIR", Key = "h", Choices = {
-				P.Hair, Color3.fromRGB(30, 30, 36), Color3.fromRGB(240, 150, 40), Color3.fromRGB(230, 230, 240), Color3.fromRGB(70, 90, 170),
-			} },
-			{ Name = "EYES", Key = "k", Choices = {
-				Color3.fromRGB(16, 10, 12), Color3.fromRGB(120, 70, 30), P.Spirit, P.Gold,
-			} },
-			{ Name = "SASH", Key = "w", Choices = {
-				P.Sash, P.Blood, P.Gold, Color3.fromRGB(110, 70, 180),
-			} },
-			{ Name = "AURA", Key = "aura", Choices = {
-				P.Spirit, P.Crimson, P.Gold, Color3.fromRGB(150, 90, 255),
-			} },
-		},
 	},
 	{
 		Id = "Hollow",
 		Name = "HOLLOW",
-		-- Hollows can later evolve into an arrancar (Config.Sprites.Arrancar);
-		-- the combat prototype uses that form as the Hollow's Release.
-		Evolution = "Arrancar",
 		Tagline = "HUNGER BEHIND A WHITE MASK",
-		Sprite = "Hollow",
+		Lines = { "FERAL CLAWS, LIFE DRAIN", "EVOLVES IN BATTLE" },
+		Emblem = "EmblemHollow",
 		Accent = P.Crimson,
 		Backdrop = "Desert",
-		Colors = {},
-		Options = {
-			{ Name = "MARKINGS", Key = "R", Choices = {
-				P.Blood, Color3.fromRGB(40, 120, 220), P.Gold, Color3.fromRGB(40, 40, 40),
-			} },
-			{ Name = "EYES", Key = "Y", Choices = {
-				P.Gold, P.Crimson, P.Spirit, P.White,
-			} },
-			{ Name = "BODY", Key = "k", Choices = {
-				Color3.fromRGB(16, 10, 12), Color3.fromRGB(50, 20, 60), Color3.fromRGB(20, 40, 50),
-			} },
-			{ Name = "AURA", Key = "aura", Choices = {
-				P.Crimson, Color3.fromRGB(150, 90, 255), P.Gold, P.Spirit,
-			} },
-		},
 	},
 	{
-		Id = "Quincy",
-		Name = "QUINCY",
-		Tagline = "ARCHER OF GATHERED SPIRIT LIGHT",
-		Sprite = "Quincy",
-		Accent = Color3.fromRGB(120, 190, 255),
-		Backdrop = "Spire",
-		Colors = { h = Color3.fromRGB(28, 32, 60) },
-		Options = {
-			{ Name = "HAIR", Key = "h", Choices = {
-				Color3.fromRGB(28, 32, 60), Color3.fromRGB(230, 230, 240), Color3.fromRGB(240, 200, 90), Color3.fromRGB(120, 60, 40),
-			} },
-			{ Name = "TRIM", Key = "E", Choices = {
-				Color3.fromRGB(60, 120, 230), P.Gold, Color3.fromRGB(110, 70, 180), Color3.fromRGB(40, 40, 50),
-			} },
-			{ Name = "BOW", Key = "A", Choices = {
-				Color3.fromRGB(170, 230, 255), P.Gold, Color3.fromRGB(200, 160, 255), P.White,
-			} },
-			{ Name = "AURA", Key = "aura", Choices = {
-				Color3.fromRGB(120, 190, 255), P.White, P.Gold, Color3.fromRGB(150, 90, 255),
-			} },
-		},
+		Id = "Arrancar",
+		Name = "ARRANCAR",
+		Tagline = "A HOLLOW THAT BROKE ITS MASK",
+		Lines = { "PIERCING VOID LANCE", "AWAKENED SEALED BLADE" },
+		Emblem = "EmblemArrancar",
+		Accent = Color3.fromRGB(196, 232, 110),
+		Backdrop = "Palace",
+	},
+}
+
+-- The universal avatar: one body for every race, built in layers (body,
+-- outfit, hair) from AvatarArt.luau. Race never changes it; the race only
+-- themes the screen around it.
+Config.Avatar = {
+	IdleFrameTime = 0.55, -- seconds per breathing frame
+	-- The slash: poses from AvatarArt.Poses with how long each is held.
+	Slash = {
+		{ Pose = "Windup", Time = 0.14 },
+		{ Pose = "Strike", Time = 0.28 },
+	},
+	PreviewSlashEvery = 4.5, -- customization preview slashes on its own (0 = off)
+	-- INTEGRATION POINT for rigged 3D animation. The avatar here is a 2D
+	-- pixel sprite animated by frame swaps, so nothing loads these. When a
+	-- rigged character exists, put its Animation asset ids here and call
+	-- Avatar.playRigAnimation(animator, "Idle" / "Slash").
+	AnimationIds = {
+		Idle = "",
+		Slash = "",
+	},
+	-- Fixed colours (keys from AvatarArt).
+	BaseColors = {
+		k = Color3.fromRGB(18, 14, 22),
+		s = Color3.fromRGB(240, 198, 162),
+		S = Color3.fromRGB(196, 142, 112),
+		e = Color3.fromRGB(30, 24, 40),
+		p = Color3.fromRGB(30, 28, 36),
+		P = Color3.fromRGB(18, 16, 22),
+		f = Color3.fromRGB(60, 50, 48),
+		F = Color3.fromRGB(36, 30, 30),
+		L = Color3.fromRGB(220, 228, 240),
+		l = Color3.fromRGB(150, 170, 200),
+		g = Color3.fromRGB(120, 80, 40),
+		G = Color3.fromRGB(200, 170, 60),
+	},
+	-- Outfits: Layer is an overlay from AvatarArt ("Coat", "Scarf") or nil.
+	Outfits = {
+		{ Name = "JACKET", Layer = nil },
+		{ Name = "LONG COAT", Layer = "Coat" },
+		{ Name = "WAR SCARF", Layer = "Scarf" },
+	},
+	HairColors = {
+		{ Name = "CRIMSON", Main = Color3.fromRGB(150, 30, 40), Shade = Color3.fromRGB(112, 22, 32) },
+		{ Name = "INK", Main = Color3.fromRGB(40, 40, 52), Shade = Color3.fromRGB(24, 24, 34) },
+		{ Name = "ASH", Main = Color3.fromRGB(214, 214, 224), Shade = Color3.fromRGB(150, 152, 170) },
+		{ Name = "EMBER", Main = Color3.fromRGB(236, 140, 40), Shade = Color3.fromRGB(180, 90, 24) },
+		{ Name = "TIDE", Main = Color3.fromRGB(60, 96, 180), Shade = Color3.fromRGB(38, 60, 126) },
+	},
+	OutfitColors = {
+		{ Name = "SLATE", Main = Color3.fromRGB(52, 58, 84), Shade = Color3.fromRGB(34, 38, 58) },
+		{ Name = "VOID", Main = Color3.fromRGB(30, 30, 38), Shade = Color3.fromRGB(16, 16, 22) },
+		{ Name = "BONE", Main = Color3.fromRGB(226, 220, 204), Shade = Color3.fromRGB(170, 162, 146) },
+		{ Name = "OXBLOOD", Main = Color3.fromRGB(110, 26, 36), Shade = Color3.fromRGB(74, 16, 24) },
+		{ Name = "MOSS", Main = Color3.fromRGB(58, 84, 60), Shade = Color3.fromRGB(36, 56, 40) },
+	},
+	AccentColors = {
+		{ Name = "WHITE", Main = Color3.fromRGB(232, 232, 238), Shade = Color3.fromRGB(160, 160, 172) },
+		{ Name = "CRIMSON", Main = Color3.fromRGB(200, 40, 52), Shade = Color3.fromRGB(130, 24, 34) },
+		{ Name = "GOLD", Main = Color3.fromRGB(236, 190, 60), Shade = Color3.fromRGB(170, 126, 30) },
+		{ Name = "SPIRIT", Main = Color3.fromRGB(90, 170, 255), Shade = Color3.fromRGB(44, 100, 180) },
 	},
 }
 
 -- Control hints shown at the bottom of the menus.
 Config.Hints = {
-	Race = "< > CHOOSE   ENTER/A SELECT",
-	Customize = "^ v OPTION   < > CHANGE   ENTER/A CONFIRM   BACKSPACE/B RACE",
+	Race = "< > CHOOSE    ENTER / A  SELECT",
+	RaceSelected = "ENTER / A  CONFIRM    BACKSPACE / B  BACK",
+	Customize = "^ v OPTION    < > CHANGE    CLICK AVATAR  SLASH    BACKSPACE / B  RACE",
 }
 
 return Config

@@ -4,7 +4,7 @@
       <string name="Name">HollowCombat</string>
       <string name="Source"><![CDATA[-- Hollow Pixel: turn-based combat prototype, "First Encounter".
 -- Starts after the intro (player attribute IntroFinished) and uses the race
--- and colours picked there. The rules live in CombatEngine (pure Luau),
+-- and the universal avatar look picked there. The rules live in CombatEngine (pure Luau),
 -- numbers in CombatConfig; this script is only the screen and playback.
 -- Client-side only: no server validation, nothing is saved.
 
@@ -21,6 +21,7 @@ local Config = require(introFolder:WaitForChild("Config"))
 local Pixel = require(introFolder:WaitForChild("Pixel"))
 local Stage = require(introFolder:WaitForChild("Stage"))
 local Battle = require(introFolder:WaitForChild("Battle"))
+local Avatar = require(introFolder:WaitForChild("Avatar"))
 
 local P = Config.Palette
 local C = Config.SpriteColors
@@ -48,22 +49,15 @@ local function raceById(id: string?): any
 end
 
 local race = raceById(player:GetAttribute("Race"))
-local look: { [string]: Color3 } = {}
+local look = Avatar.defaultLook()
 local custom = player:GetAttribute("Customization")
 if typeof(custom) == "string" then
 	local ok, data = pcall(HttpService.JSONDecode, HttpService, custom)
-	if ok and type(data) == "table" and type(data.colors) == "table" then
-		for key, hex in data.colors do
-			if type(hex) == "string" and #hex == 7 then
-				local okColor, color = pcall(Color3.fromHex, hex)
-				if okColor then
-					look[key] = color
-				end
-			end
-		end
+	if ok and type(data) == "table" then
+		look = Avatar.sanitize(data.look)
 	end
 end
-local aura = look.aura or race.Accent
+local aura: Color3 = race.Accent
 local raceRules = CombatConfig.Races[race.Id]
 
 local function setCoreGui(enabled: boolean)
@@ -115,25 +109,20 @@ local function runEncounter(): string
 	-- Fighters.
 	local playerPos = UDim2.fromScale(0.26, 0.66)
 	local bossPos = UDim2.fromScale(0.76, 0.66)
+	local playerAvatar: Avatar.Controller
 	local playerSprite: GuiObject
 
+	-- The same universal avatar for every race. Released, its outline
+	-- burns in the race colour instead of swapping the body.
 	local function buildPlayerSprite(released: boolean)
-		if playerSprite then
-			playerSprite:Destroy()
+		if playerAvatar then
+			playerAvatar:destroy()
 		end
-		local spriteName = race.Sprite
-		local colors = Pixel.colorsWith(race.Colors, look)
-		local tint: Color3? = nil
-		if released then
-			spriteName = raceRules.ReleasedSprite or spriteName
-			colors = Pixel.colorsWith(colors, raceRules.ReleasedColors)
-			-- Illustrated races without a released image glow in their aura.
-			if Stage.hasImage(spriteName) and not raceRules.ReleasedSprite then
-				tint = aura:Lerp(Color3.new(1, 1, 1), 0.55)
-			end
-		end
-		playerSprite = Stage.character(spriteName, { colors = colors, face = "right", tint = tint })
-		Stage.placeCharacter(playerSprite, scene, Vector2.new(0.5, 1), playerPos, 0.3, 7)
+		local overrides = if released then { k = aura, S = aura:Lerp(Color3.new(1, 1, 1), 0.3) } else nil
+		playerAvatar = Avatar.new(look, overrides)
+		playerSprite = playerAvatar.root
+		playerSprite.Parent = scene
+		Stage.place(playerSprite, Vector2.new(0.5, 1), playerPos, UDim2.fromScale(1, 0.32), 7)
 	end
 	buildPlayerSprite(false)
 
@@ -285,6 +274,7 @@ local function runEncounter(): string
 			end
 			if e.kind == "damage" and e.target == "boss" then
 				local fx = raceRules.Fx and raceRules.Fx[currentAction or "Strike"] or (raceRules.Fx and raceRules.Fx.Strike)
+				playerAvatar:slash()
 				if not fx or fx.kind == "slash" then
 					lunge(playerSprite, playerPos, UDim2.fromScale(0.6, 0.66))
 				end
@@ -294,6 +284,7 @@ local function runEncounter(): string
 				stage:shake(0.25, 8)
 			elseif e.kind == "blocked" then
 				local fx = raceRules.Fx and raceRules.Fx[currentAction or "Strike"] or (raceRules.Fx and raceRules.Fx.Strike)
+				playerAvatar:slash()
 				if not fx or fx.kind == "slash" then
 					lunge(playerSprite, playerPos, UDim2.fromScale(0.6, 0.66))
 				end
@@ -524,25 +515,23 @@ CombatConfig.Actions = {
 	Release = { Name = "RELEASE", Sp = 0 }, -- needs a full gauge
 }
 
--- Each race has its own skill and its own flavour of Release.
+-- Each race has its own skill and its own flavour of Release. Every race
+-- uses the same universal avatar; Release lights its outline in the race
+-- colour (see HollowCombat/init.client.luau).
 CombatConfig.Races = {
 	Shinigami = {
 		Skill = { Name = "SPIRIT SLASH", Damage = { 18, 24 }, Sp = 15 },
 		ReleaseName = "RELEASE",
 		Finisher = { Name = "CRESCENT WAVE", Damage = { 44, 52 } },
-		-- Look while released: a different sprite and/or colour overrides.
-		ReleasedSprite = "ReaperReleased",
 		-- Attack effects: "slash" plays at the target, "shot" flies to it.
 		Fx = {
 			Strike = { kind = "slash", image = "FxSlash" },
 			Skill = { kind = "shot", image = "FxCrescent", size = 0.3 },
 			Finisher = { kind = "shot", image = "FxCrescent", size = 0.6, count = 1 },
 		},
-		ReleasedColors = {},
 	},
 	Hollow = {
 		Skill = { Name = "RAVAGE", Damage = { 14, 18 }, Sp = 15, Heal = 10 },
-		-- Release turns the Hollow into its evolved arrancar form.
 		ReleaseName = "EVOLVE",
 		Fx = {
 			Strike = { kind = "slash", image = "FxClaw" },
@@ -550,20 +539,16 @@ CombatConfig.Races = {
 			Finisher = { kind = "shot", image = "FxCrescent", size = 0.55, count = 2 },
 		},
 		Finisher = { Name = "CRIMSON ROAR", Damage = { 40, 48 }, Heal = 15 },
-		ReleasedSprite = "Arrancar",
-		ReleasedColors = {},
 	},
-	Quincy = {
-		Skill = { Name = "LIGHT ARROW", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35 },
-		ReleaseName = "ASCEND",
+	Arrancar = {
+		Skill = { Name = "VOID LANCE", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35 },
+		ReleaseName = "AWAKEN",
 		Fx = {
-			Strike = { kind = "shot", image = "FxArrow", size = 0.12 },
-			Skill = { kind = "shot", image = "FxArrow", size = 0.2 },
-			Finisher = { kind = "shot", image = "FxArrow", size = 0.22, count = 5 },
+			Strike = { kind = "slash", image = "FxSlash" },
+			Skill = { kind = "shot", image = "FxCrescent", size = 0.26 },
+			Finisher = { kind = "shot", image = "FxCrescent", size = 0.5, count = 3 },
 		},
-		Finisher = { Name = "STAR VOLLEY", Damage = { 46, 54 } },
-		ReleasedSprite = nil,
-		ReleasedColors = { W = Color3.fromRGB(220, 240, 255), E = Color3.fromRGB(170, 230, 255), A = Color3.fromRGB(255, 255, 255), h = Color3.fromRGB(230, 240, 255) },
+		Finisher = { Name = "HOLLOW FLARE", Damage = { 46, 54 } },
 	},
 }
 

@@ -6,13 +6,14 @@
 -- Lives in ReplicatedFirst so it shows before the rest of the game loads.
 --
 -- Flow:
---   1. Title card                         (Battle.title)
---   2. Cut to black, the opening fight    (Battle.fight)
---   3. Race select                        (RaceSelect.run)
---   4. Customization, with Back to race   (Customize.run)
+--   1. Title over the illustrated map       (Battle.title)
+--   2. KAZEA's opening on the rainy sky,    (Battle.fight)
+--      one CLASH button, scripted clash, white-out. Cannot be lost.
+--   3. Race select: Shinigami / Hollow / Arrancar by emblem (RaceSelect.run)
+--   4. Universal avatar, with Back to race  (Customize.run)
 --   5. Finish: fade out, restore CoreGui, signal completion
 --
--- SKIP (button, Tab, gamepad Y) jumps from the title or fight straight to
+-- SKIP (button, Tab, gamepad Y) jumps from the title or opening straight to
 -- race select. Race select and customization cannot be skipped, but any
 -- script error falls through to finish() so the overlay never traps anyone.
 --
@@ -21,7 +22,7 @@
 --   * ReplicatedFirst.IntroFinished (BindableEvent) fires with the selection
 --     table, or nil if the intro was disabled or failed.
 -- The selection is also put on the player as attributes "Race" (string) and
--- "Customization" (JSON). These are client-side only: they are NOT saved
+-- "Customization" (JSON: { race, look, appearance }, see docs/intro.md). These are client-side only: they are NOT saved
 -- and the server cannot see them. See docs/intro.md for the server hook.
 
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
@@ -37,6 +38,7 @@ local Stage = require(script:WaitForChild("Stage"))
 local Battle = require(script:WaitForChild("Battle"))
 local RaceSelect = require(script:WaitForChild("RaceSelect"))
 local Customize = require(script:WaitForChild("Customize"))
+local Avatar = require(script:WaitForChild("Avatar"))
 
 local finishedEvent = Instance.new("BindableEvent")
 finishedEvent.Name = "IntroFinished"
@@ -73,10 +75,6 @@ local stage = Stage.new()
 
 local finished = false
 
-local function colorToHex(c: Color3): string
-	return string.format("#%02X%02X%02X", math.round(c.R * 255), math.round(c.G * 255), math.round(c.B * 255))
-end
-
 local function finish(selection: Customize.Result?)
 	if finished then
 		return
@@ -86,12 +84,9 @@ local function finish(selection: Customize.Result?)
 	stage:stopShake()
 
 	local payload = nil
-	if selection and selection.action == "confirm" then
-		local colors = {}
-		for key, color in selection.colors or {} do
-			colors[key] = colorToHex(color)
-		end
-		payload = { race = selection.race, choices = selection.choices, colors = colors }
+	if selection and selection.action == "confirm" and selection.look then
+		local look = Avatar.sanitize(selection.look)
+		payload = { race = selection.race, look = look, appearance = Avatar.describe(look) }
 		-- Client-side only. Nothing here is saved.
 		player:SetAttribute("Race", selection.race)
 		player:SetAttribute("Customization", HttpService:JSONEncode(payload))
@@ -151,14 +146,18 @@ local function menus()
 	-- Come out of the white-out (or wherever a skip left the screen).
 	Pixel.tween(stage.flashFrame, Config.Timing.ScreenFade, { BackgroundTransparency = 1 })
 
+	stage.flashFrame:ClearAllChildren()
+
 	local raceIndex = 1
+	local look: Avatar.Look? = nil
 	while true do
 		raceIndex = RaceSelect.run(stage, raceIndex)
-		local result = Customize.run(stage, raceIndex)
+		local result = Customize.run(stage, raceIndex, look)
 		if result.action == "confirm" then
 			finish(result)
 			return
 		end
+		look = result.look
 	end
 end
 
@@ -205,12 +204,552 @@ end)
     </Properties>
     <Item class="ModuleScript" referent="1">
       <Properties>
+        <string name="Name">Avatar</string>
+        <string name="Source"><![CDATA[--!strict
+-- Hollow Pixel: the universal avatar.
+-- Every race uses this same body. It is composed from layers in
+-- AvatarArt (body pose, outfit overlay, hair overlay) and coloured from
+-- Config.Avatar. Idle (breathing) and slash are frame animations: each
+-- frame is pre-built once and shown or hidden, so swapping frames is cheap.
+--
+-- Rigged 3D animation is not part of this project. Config.Avatar.AnimationIds
+-- and Avatar.playRigAnimation are the integration point for when it is.
+
+local Config = require(script.Parent:WaitForChild("Config"))
+local Pixel = require(script.Parent:WaitForChild("Pixel"))
+local AvatarArt = require(script.Parent:WaitForChild("AvatarArt"))
+
+local A = Config.Avatar
+
+-- Looked up by name, so give them indexers.
+local Poses = AvatarArt.Poses :: { [string]: { string } }
+local HeadAnchor = AvatarArt.HeadAnchor :: { [string]: Vector2 }
+local Coat = AvatarArt.Coat :: { [string]: { At: Vector2, Rows: { string } } }
+local AnimationIds = A.AnimationIds :: { [string]: string }
+
+local Avatar = {}
+
+-- Indices into AvatarArt.Hair and the Config.Avatar lists.
+export type Look = {
+	hair: number,
+	hairColor: number,
+	outfit: number,
+	outfitColor: number,
+	accent: number,
+}
+
+export type Controller = {
+	root: Frame,
+	slash: (self: Controller) -> number,
+	setTransparency: (self: Controller, t: number) -> (),
+	destroy: (self: Controller) -> (),
+}
+
+function Avatar.defaultLook(): Look
+	return { hair = 1, hairColor = 1, outfit = 1, outfitColor = 1, accent = 1 }
+end
+
+-- Clamps a look read from outside (attributes, saved data) to valid indices.
+function Avatar.sanitize(raw: any): Look
+	local look = Avatar.defaultLook()
+	if type(raw) ~= "table" then
+		return look
+	end
+	local limits: { [string]: number } = {
+		hair = #AvatarArt.Hair,
+		hairColor = #A.HairColors,
+		outfit = #A.Outfits,
+		outfitColor = #A.OutfitColors,
+		accent = #A.AccentColors,
+	}
+	for key, limit in limits do
+		local v = raw[key]
+		if type(v) == "number" and v >= 1 and v <= limit and v % 1 == 0 then
+			(look :: any)[key] = v
+		end
+	end
+	return look
+end
+
+local function toGrid(rows: { string }): { { string } }
+	local grid = {}
+	for y, row in rows do
+		local line = {}
+		for x = 1, #row do
+			line[x] = string.sub(row, x, x)
+		end
+		grid[y] = line
+	end
+	return grid
+end
+
+-- Draws rows onto the grid with their top-left at (ox, oy), 0-based.
+local function stamp(grid: { { string } }, rows: { string }, ox: number, oy: number)
+	local h = #grid
+	local w = #grid[1]
+	for y, row in rows do
+		local gy = oy + y
+		if gy >= 1 and gy <= h then
+			for x = 1, #row do
+				local ch = string.sub(row, x, x)
+				local gx = ox + x
+				if ch ~= "." and gx >= 1 and gx <= w then
+					grid[gy][gx] = ch
+				end
+			end
+		end
+	end
+end
+
+-- The composed rows of one pose for a look.
+function Avatar.compose(pose: string, look: Look): { string }
+	local base = Poses[pose]
+	local grid = toGrid(base)
+	local head = HeadAnchor[pose]
+	local outfit = A.Outfits[look.outfit] or A.Outfits[1]
+
+	if outfit.Layer == "Coat" then
+		local coat = Coat[pose]
+		if coat then
+			stamp(grid, coat.Rows, coat.At.X, coat.At.Y)
+		end
+	elseif outfit.Layer == "Scarf" then
+		stamp(grid, AvatarArt.Scarf.Rows, head.X + AvatarArt.Scarf.Offset.X, head.Y + AvatarArt.Scarf.Offset.Y)
+	end
+
+	local hair = AvatarArt.Hair[look.hair] or AvatarArt.Hair[1]
+	stamp(grid, hair.Rows, head.X + hair.Offset.X, head.Y + hair.Offset.Y)
+
+	local out = {}
+	for y, line in grid do
+		out[y] = table.concat(line)
+	end
+	return out
+end
+
+-- Idle breathing frame: the upper body sinks one pixel.
+function Avatar.breathe(rows: { string }): { string }
+	local out = table.clone(rows)
+	local last = math.min(AvatarArt.BreatheRow, #rows)
+	for y = last, 2, -1 do
+		out[y] = rows[y - 1]
+	end
+	out[1] = string.rep(".", #rows[1])
+	return out
+end
+
+-- Colour table for a look. overrides replaces individual keys (used for
+-- the combat release glow).
+function Avatar.colors(look: Look, overrides: { [string]: Color3 }?): { [string]: Color3 }
+	local colors: { [string]: Color3 } = table.clone(A.BaseColors :: any)
+	local hair = A.HairColors[look.hairColor] or A.HairColors[1]
+	local outfit = A.OutfitColors[look.outfitColor] or A.OutfitColors[1]
+	local accent = A.AccentColors[look.accent] or A.AccentColors[1]
+	colors.h, colors.H = hair.Main, hair.Shade
+	colors.c, colors.C = outfit.Main, outfit.Shade
+	colors.a, colors.b = accent.Main, accent.Shade
+	if overrides then
+		for k, v in overrides do
+			colors[k] = v
+		end
+	end
+	return colors
+end
+
+-- Plain-data description of a look (for the IntroFinished payload).
+function Avatar.describe(look: Look): { [string]: any }
+	local function hex(c: Color3): string
+		return "#" .. c:ToHex():upper()
+	end
+	return {
+		hair = AvatarArt.Hair[look.hair].Name,
+		outfit = A.Outfits[look.outfit].Name,
+		hairColor = hex(A.HairColors[look.hairColor].Main),
+		outfitColor = hex(A.OutfitColors[look.outfitColor].Main),
+		accentColor = hex(A.AccentColors[look.accent].Main),
+	}
+end
+
+-- Builds an animated avatar. The returned root keeps the sprite's aspect
+-- ratio; size it by height with Stage.place. It idles until destroyed.
+function Avatar.new(look: Look, overrides: { [string]: Color3 }?): Controller
+	local colors = Avatar.colors(look, overrides)
+	local idleRows = Avatar.compose("Idle", look)
+	local w, h = #idleRows[1], #idleRows
+
+	local root = Instance.new("Frame")
+	root.Name = "Avatar"
+	root.BackgroundTransparency = 1
+	root.BorderSizePixel = 0
+	local aspect = Instance.new("UIAspectRatioConstraint")
+	aspect.AspectRatio = w / h
+	aspect.Parent = root
+
+	local frames: { [string]: Frame } = {}
+	local function addFrame(name: string, rows: { string })
+		local sprite = Pixel.sprite(rows, colors, root)
+		sprite.Name = name
+		sprite.Size = UDim2.fromScale(1, 1)
+		sprite.Visible = false
+		frames[name] = sprite
+	end
+	addFrame("Idle", idleRows)
+	addFrame("Breathe", Avatar.breathe(idleRows))
+	for _, step in A.Slash do
+		if not frames[step.Pose] then
+			addFrame(step.Pose, Avatar.compose(step.Pose, look))
+		end
+	end
+
+	local current = "Idle"
+	frames.Idle.Visible = true
+	local function show(name: string)
+		if frames[current] then
+			frames[current].Visible = false
+		end
+		current = name
+		frames[name].Visible = true
+	end
+
+	local alive = true
+	local slashing = false
+
+	task.spawn(function()
+		local breathe = false
+		while alive do
+			task.wait(A.IdleFrameTime)
+			if not alive then
+				break
+			end
+			if not slashing then
+				breathe = not breathe
+				show(if breathe then "Breathe" else "Idle")
+			end
+		end
+	end)
+
+	local controller = {} :: any
+	controller.root = root
+
+	-- Plays the slash (does not yield). Returns its length in seconds.
+	function controller.slash(_self: Controller): number
+		local total = 0
+		for _, step in A.Slash do
+			total += step.Time
+		end
+		if slashing or not alive then
+			return total
+		end
+		slashing = true
+		task.spawn(function()
+			for _, step in A.Slash do
+				if not alive then
+					return
+				end
+				show(step.Pose)
+				task.wait(step.Time)
+			end
+			if alive then
+				show("Idle")
+			end
+			slashing = false
+		end)
+		return total
+	end
+
+	function controller.setTransparency(_self: Controller, t: number)
+		for _, sprite in frames do
+			Pixel.setSpriteTransparency(sprite, t)
+		end
+	end
+
+	function controller.destroy(_self: Controller)
+		alive = false
+		root:Destroy()
+	end
+
+	root.Destroying:Connect(function()
+		alive = false
+	end)
+
+	return controller :: Controller
+end
+
+-- INTEGRATION POINT: plays Config.Avatar.AnimationIds[name] on a rigged
+-- character's Animator. Does nothing (returns nil) while no id is set or
+-- no animator is given, which is the case everywhere in this project.
+function Avatar.playRigAnimation(animator: Animator?, name: string): AnimationTrack?
+	local id = AnimationIds[name]
+	if not animator or not id or id == "" then
+		return nil
+	end
+	local animation = Instance.new("Animation")
+	animation.AnimationId = id
+	local track = animator:LoadAnimation(animation)
+	track:Play()
+	return track
+end
+
+return Avatar
+]]></string>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="2">
+      <Properties>
+        <string name="Name">AvatarArt</string>
+        <string name="Source"><![CDATA[--!strict
+-- Hollow Pixel: pixel art for the universal avatar (generated data; edit
+-- freely, every row of a pose must keep the same width).
+--
+-- One body is shared by every race. It is built from layers:
+--   body pose  (Poses)   outline, skin, top, belt, trousers, boots, blade
+--   outfit     (Coat / Scarf overlays, or none)
+--   hair       (Hair styles, placed from the pose's head anchor)
+-- Colour keys (see Avatar.luau for which ones the player can change):
+--   k outline  s skin  S skin shade  e eyes
+--   c outfit   C outfit shade   a accent (sash/scarf)  b accent shade (belt)
+--   p trousers P trousers shade  f boots  F boots shade
+--   L blade    l blade shade     g hilt    G guard
+--   h hair     H hair shade
+-- "." is transparent.
+
+local AvatarArt = {}
+
+AvatarArt.Poses = {
+	Idle = {
+		"..............................",
+		"..............................",
+		"...........kkkkkk.............",
+		"..........kssssssk............",
+		".........kssssssssk...........",
+		".........kssssssssk...........",
+		".........kSsssessek...........",
+		".........kSsssessek...........",
+		".........kSSsssssssk..........",
+		"..........kSSssssk............",
+		"...........kkSSskk............",
+		"............kSSk..............",
+		".........kkkcaacckkk..........",
+		"........kccccaaccccck.........",
+		".......kcCcccaacccCcck........",
+		".......kcCccccaaccCccck.......",
+		".......kcCkccccaacCkccck......",
+		"......kcCk.kccccaakk.kcck.....",
+		"......kSk..kbbbbbbbk..kSSk....",
+		"......kSSk.kbbbbbbbk..kSSkk...",
+		".......kk.kppppPpppk...kkgGk..",
+		"..........kpppPPpppk....kGLk..",
+		"..........kppPkkPppk.....kLlk.",
+		".........kpppPk.kPppk.....kLlk",
+		".........kppPk..kPppk......kLk",
+		".........kppPk...kPppk......kk",
+		"........kpppk....kPppk........",
+		"........kppPk.....kPpk........",
+		"........kpPk......kPppk.......",
+		"........kppk......kPppk.......",
+		".......kffFk.......kfffk......",
+		"......kfffFk.......kffffk.....",
+		"......kffffFk......kfffffk....",
+		"......kkkkkkk......kkkkkkk....",
+	},
+	Windup = {
+		"..............................",
+		"...................kk.........",
+		"..........kkkkkk..kLLk........",
+		".........kssssssk.kLlk........",
+		"........kssssssssk.kLlk.......",
+		"........kssssssssk..kLlk......",
+		"........kSsssessek...kLlk.....",
+		"........kSsssessek....kLlk....",
+		"........kSSsssssssk....kLk....",
+		".........kSSssssk.....kGGk....",
+		"..........kkSSskk...kkkgk.....",
+		"...........kSSk....kSSkk......",
+		"........kkkcaacckkkSSk........",
+		".......kccccaacccccck.........",
+		"......kcCcccaacccCcck.........",
+		"......kcCccccaaccCcck.........",
+		"......kcCkccccaacCcck.........",
+		".....kcCk.kccccaakkk..........",
+		".....kSk..kbbbbbbbk...........",
+		".....kSSk.kbbbbbbbk...........",
+		"......kk.kppppPpppk...........",
+		".........kpppPPpppk...........",
+		".........kppPkkPppk...........",
+		"........kpppPk.kPppk..........",
+		".......kpppPk...kPppk.........",
+		".......kppPk.....kPppk........",
+		"......kpppk.......kPppk.......",
+		"......kppPk........kPpk.......",
+		".....kpPPk.........kPppk......",
+		".....kppk..........kPppk......",
+		"....kffFk...........kfffk.....",
+		"...kfffFk...........kffffk....",
+		"...kffffFk..........kfffffk...",
+		"...kkkkkkk..........kkkkkkk...",
+	},
+	Strike = {
+		"..............................",
+		"..............................",
+		"............kkkkkk............",
+		"...........kssssssk...........",
+		"..........kssssssssk..........",
+		"..........kssssssssk..........",
+		"..........kSsssessek..........",
+		"..........kSsssessek..........",
+		"..........kSSsssssssk.........",
+		"...........kSSssssk...........",
+		"............kkSSskk...........",
+		".............kSSk.............",
+		"..........kkkcaacckkkkk.......",
+		".........kccccaacccccSSkkkkkkk",
+		"........kcCcccaacccckSSkgGLLLl",
+		".......kcCccccaaccCck.kkkkkkkk",
+		".......kcCkccccaacCck.........",
+		"......kcCk.kccccaakk..........",
+		"......kSk..kbbbbbbbk..........",
+		"......kSSk.kbbbbbbbk..........",
+		".......kk.kppppPpppk..........",
+		"..........kpppPPppppk.........",
+		".........kppPkk.kPpppk........",
+		"........kpppPk...kPpppk.......",
+		".......kpppPk.....kPpppk......",
+		"......kpppPk.......kPpppk.....",
+		".....kpppk..........kPppk.....",
+		".....kppPk...........kPpk.....",
+		"....kpPPk............kPppk....",
+		"....kppk.............kPppk....",
+		"...kffFk..............kfffk...",
+		"..kfffFk..............kffffk..",
+		"..kffffFk.............kfffffk.",
+		"..kkkkkkk.............kkkkkkk.",
+	},
+}
+
+-- Top-left of the head outline in each pose (0-based column, row).
+AvatarArt.HeadAnchor = {
+	Idle = Vector2.new(11, 2),
+	Windup = Vector2.new(10, 2),
+	Strike = Vector2.new(12, 2),
+}
+
+-- Last row (1-based) that moves on the idle breathing frame.
+AvatarArt.BreatheRow = 19
+
+-- Hair styles: offset from the head anchor, then the rows.
+AvatarArt.Hair = {
+	{ Name = "SPIKED", Offset = Vector2.new(-3, -2), Rows = {
+		"....k.kk.k....",
+		"...khkhhkhk...",
+		"..khhhhhhhhk..",
+		".khhHhhhhhhhk.",
+		"khhHhhhhhhhhhk",
+		".kHhhhkhhkhhkk",
+		".kHhk.........",
+		"..kHk.........",
+		"...k..........",
+	} },
+	{ Name = "SWEPT", Offset = Vector2.new(-3, -1), Rows = {
+		"...kkkkkkk.....",
+		"..khhhhhhhkk...",
+		".khhHhhhhhhhk..",
+		"khhHhhhhhhhhhk.",
+		"khHhhhhhhhhk...",
+		"kHhhhhkk.......",
+		"kHhhkk.........",
+		"kHhk...........",
+		"kHk............",
+		".k.............",
+	} },
+	{ Name = "TIED", Offset = Vector2.new(-3, -2), Rows = {
+		"...............",
+		"...kkkkkkkk....",
+		"..khhhhhhhhk...",
+		".khHhhhhhhhhk..",
+		"kkhHhhhhhhhhhk.",
+		"khkHhhhhhhhhk..",
+		"khkHhk.........",
+		"kHk.kk.........",
+		"kHhk...........",
+		".kHhk..........",
+		"..kHk..........",
+		"...k...........",
+	} },
+	{ Name = "SHORT", Offset = Vector2.new(-2, -1), Rows = {
+		"..kkkkkkk....",
+		".khhhhhhhk...",
+		"khHhhhhhhhk..",
+		"kHhhhhhhhhhk.",
+		"kHhkhhhkhkk..",
+		".kk.kk.k.....",
+	} },
+}
+
+-- Outfit overlays. Scarf: offset from the head anchor. Coat: per pose,
+-- placed at the given top-left (0-based) of the pose grid.
+AvatarArt.Scarf = { Offset = Vector2.new(-1, 9), Rows = {
+		"..kkkkkkk....",
+		".kaaaaaaak...",
+		"kaabaaaaaak..",
+		".kkkkaabkk...",
+		"....kabk.....",
+		"....kbak.....",
+		"....kabk.....",
+		".....kk......",
+	} }
+
+AvatarArt.Coat = {
+	Idle = { At = Vector2.new(0, 20), Rows = {
+			"......kCccccccccccccccck......",
+			".........kCcccccccccccck......",
+			".........kCcccccccccccck......",
+			"........kCccck.kccccck........",
+			".......kCccck..kcccccck.......",
+			".......kCccck...kcccccck......",
+			"......kCccck....kcccccck......",
+			"......kkkkkk.....kkkkkkk......",
+		} },
+	Windup = { At = Vector2.new(0, 20), Rows = {
+			".....kCcccccccccccck..........",
+			"........kCccccccccck..........",
+			"........kCccccccccck..........",
+			".......kCccck.kccccck.........",
+			".....kCcccck..kccccccck.......",
+			".....kCcccck...kccccccck......",
+			"....kCcccck....kcccccccck.....",
+			"....kkkkkkk.....kkkkkkkkk.....",
+		} },
+	Strike = { At = Vector2.new(0, 20), Rows = {
+			"......kCcccccccccccck.........",
+			".........kCcccccccccck........",
+			"........kCcccccccccccck.......",
+			".......kCcccck.kccccccck......",
+			".....kCccccck..kccccccccck....",
+			"....kCcccccck...kccccccccck...",
+			"...kCcccccck....kccccccccck...",
+			"...kkkkkkkkk.....kkkkkkkkkk...",
+		} },
+}
+
+return AvatarArt
+]]></string>
+      </Properties>
+    </Item>
+    <Item class="ModuleScript" referent="3">
+      <Properties>
         <string name="Name">Battle</string>
-        <string name="Source"><![CDATA[-- Hollow Pixel: title card and the opening fight.
--- An original scene: KAZE hangs above a rain-soaked, freshly ruined
--- white-walled city. THE SOVEREIGN blocks his first strike without moving,
--- KAZE releases his power, flash-steps (the rain around him freezes and
--- vanishes), and the two collide. Ends on a white-out.
+        <string name="Source"><![CDATA[-- Hollow Pixel: title card and the Kazea opening.
+--
+--   Battle.title  A quiet title over the illustrated map in light rain.
+--   Battle.fight  The rainy sky above the ruins. KAZEA arrives, THE
+--                 SOVEREIGN answers. One CLASH button (it also presses
+--                 itself after Config.Timing.ClashPromptAuto) starts a
+--                 scripted, non-interactive sequence: flash-step exchanges
+--                 above the ruins, KAZEA's release, a final collision and a
+--                 white-out. Nothing here can be won or lost and there is no
+--                 combat state to get stuck in.
+--
+-- Original staging; the reference videos were used for mood only.
 
 local Config = require(script.Parent:WaitForChild("Config"))
 local Pixel = require(script.Parent:WaitForChild("Pixel"))
@@ -219,79 +758,37 @@ local Stage = require(script.Parent:WaitForChild("Stage"))
 local P = Config.Palette
 local C = Config.SpriteColors
 local T = Config.Timing
+local K = Config.Clash
 
 local Battle = {}
 
-local function titleText(scene: Frame, text: string, color: Color3, offset: number, y: number, height: number, z: number): TextLabel
-	local t = Instance.new("TextLabel")
-	t.AnchorPoint = Vector2.new(0.5, 0.5)
-	t.Position = UDim2.new(0.5, offset, y, offset)
-	t.Size = UDim2.fromScale(0.8, height)
-	t.BackgroundTransparency = 1
-	t.FontFace = Config.Font
-	t.Text = text
-	t.TextColor3 = color
-	t.TextScaled = true
-	t.MaxVisibleGraphemes = 0
-	t.ZIndex = z
-	t.Parent = scene
-	return t
+---------------------------------------------------------------------------
+-- Backgrounds
+---------------------------------------------------------------------------
+
+local function backgroundImage(scene: Frame, name: string, z: number): ImageLabel
+	local bg = Instance.new("ImageLabel")
+	bg.Name = name
+	bg.BackgroundTransparency = 1
+	bg.Image = Config.Images[name]
+	bg.ScaleType = Enum.ScaleType.Crop
+	bg.ResampleMode = Enum.ResamplerMode.Pixelated
+	bg.AnchorPoint = Vector2.new(0.5, 1)
+	bg.Position = UDim2.fromScale(0.5, 1.02)
+	bg.Size = UDim2.fromScale(1.08, 1.06)
+	bg.ZIndex = z
+	bg.Parent = scene
+	return bg
 end
 
--- 1. Title card. Any key cuts the hold short.
-function Battle.title(stage: any)
-	stage:setCinematic(false)
-	local scene = stage:newScene(P.Black)
-	local rain = stage:rain(scene, 2)
-	rain:setRate(Config.Rain.Rate * 0.35)
-
-	local shadow = titleText(scene, Config.Title, P.Blood, 6, 0.44, 0.12, 3)
-	local title = titleText(scene, Config.Title, P.White, 0, 0.44, 0.12, 4)
-	local subtitle = titleText(scene, Config.Subtitle, P.Bone, 0, 0.56, 0.03, 4)
-	subtitle.Size = UDim2.fromScale(0.5, 0.03)
-	subtitle.MaxVisibleGraphemes = -1
-	subtitle.TextTransparency = 1
-
-	local letters = utf8.len(Config.Title) or #Config.Title
-	for i = 1, letters do
-		title.MaxVisibleGraphemes = i
-		shadow.MaxVisibleGraphemes = i
-		task.wait(T.TitleStamp / letters)
-	end
-	stage:shake(0.3, 8)
-	Pixel.tween(subtitle, 0.5, { TextTransparency = 0 })
-
-	local pressed = false
-	stage:onAction(function(action)
-		if action ~= "skip" then
-			pressed = true
-		end
-	end)
-	Stage.waitUntil(T.TitleHold, function()
-		return pressed
-	end)
-	stage:onAction(nil)
-	rain:stop()
-end
-
--- Builds the ruined city under a storm. Uses the illustrated background
--- when Config.Images.Ruins is set, else two parallax layers of pixel walls.
+-- The ruined city under a storm (title and the combat screen). Uses the
+-- illustrated map when Config.Images.Ruins is set, else two pixel layers.
 -- Returns the two layers to drift (the same image twice when illustrated).
 function Battle.buildRuins(scene: Frame): (GuiObject, GuiObject)
 	Stage.gradient(scene, P.StormTop, P.StormLow)
 
 	if Config.Images.Ruins ~= "" then
-		local bg = Instance.new("ImageLabel")
-		bg.Name = "Ruins"
-		bg.BackgroundTransparency = 1
-		bg.Image = Config.Images.Ruins
-		bg.ScaleType = Enum.ScaleType.Crop
-		bg.ResampleMode = Enum.ResamplerMode.Pixelated
-		bg.AnchorPoint = Vector2.new(0.5, 1)
-		bg.Position = UDim2.fromScale(0.5, 1.02)
-		bg.Size = UDim2.fromScale(1.08, 1.06)
-		bg.ZIndex = 2
-		bg.Parent = scene
+		local bg = backgroundImage(scene, "Ruins", 2)
 		return bg, bg
 	end
 
@@ -312,6 +809,69 @@ function Battle.buildRuins(scene: Frame): (GuiObject, GuiObject)
 	Stage.place(near, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 1.02), UDim2.fromScale(1.2, 0.36), 4)
 
 	return far, near
+end
+
+-- The rainy sky above the ruins (the opening). Falls back to the map.
+function Battle.buildSky(scene: Frame): GuiObject
+	if Config.Images.SkyRain ~= "" then
+		Stage.gradient(scene, P.StormTop, P.StormLow)
+		local bg = backgroundImage(scene, "SkyRain", 2)
+		bg.Size = UDim2.fromScale(1.14, 1.1)
+		return bg
+	end
+	local far = Battle.buildRuins(scene)
+	return far
+end
+
+---------------------------------------------------------------------------
+-- Small pieces
+---------------------------------------------------------------------------
+
+local function text(parent: Instance, value: string, color: Color3, pos: UDim2, size: UDim2, z: number): TextLabel
+	local t = Instance.new("TextLabel")
+	t.BackgroundTransparency = 1
+	t.FontFace = Config.Font
+	t.Text = value
+	t.TextColor3 = color
+	t.TextScaled = true
+	t.AnchorPoint = Vector2.new(0.5, 0.5)
+	t.Position = pos
+	t.Size = size
+	t.ZIndex = z
+	t.Parent = parent
+	return t
+end
+
+local function outline(label: TextLabel, thickness: number): UIStroke
+	local s = Instance.new("UIStroke")
+	s.Thickness = thickness
+	s.Color = Color3.new(0, 0, 0)
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
+	s.Parent = label
+	return s
+end
+
+local function fill(parent: Instance, color: Color3, transparency: number, z: number): Frame
+	local f = Instance.new("Frame")
+	f.Size = UDim2.fromScale(1, 1)
+	f.BackgroundColor3 = color
+	f.BackgroundTransparency = transparency
+	f.BorderSizePixel = 0
+	f.ZIndex = z
+	f.Parent = parent
+	return f
+end
+
+local function bar(parent: Instance, color: Color3, anchor: Vector2, pos: UDim2, z: number): Frame
+	local f = Instance.new("Frame")
+	f.AnchorPoint = anchor
+	f.Position = pos
+	f.Size = UDim2.new(0, 0, 0, 2)
+	f.BackgroundColor3 = color
+	f.BorderSizePixel = 0
+	f.ZIndex = z
+	f.Parent = parent
+	return f
 end
 
 -- A character (image or sprite) placed by height.
@@ -335,191 +895,523 @@ local function lightning(stage: any)
 	stage:flash(P.White, 0.02, 0.04, 0.25)
 end
 
--- Afterimages left behind by a flash step.
-local function afterimages(scene: Frame, name: string, from: GuiObject, count: number)
+-- Fading copies left where a fighter was (flash step).
+local function afterimages(scene: Frame, name: string, from: GuiObject, count: number, color: Color3, face: string?, dir: number?)
 	for i = 1, count do
-		local ghost = Stage.character(name, { tint = P.Crimson, face = "right" })
+		local ghost = Stage.character(name, { tint = color, face = face or "right" })
 		ghost.Parent = scene
-		Stage.place(ghost, from.AnchorPoint, from.Position + UDim2.fromScale((i - 1) * 0.025, 0), from.Size, from.ZIndex - 1)
+		local step = (dir or 1) * (i - 1) * 0.025
+		Stage.place(ghost, from.AnchorPoint, from.Position + UDim2.fromScale(step, 0), from.Size, from.ZIndex - 1)
 		Stage.setTransparency(ghost, 0.3 + i * 0.15)
-		Stage.fade(ghost, 0.35 + i * 0.05, 1)
-		task.delay(0.5, function()
+		Stage.fade(ghost, 0.3 + i * 0.05, 1)
+		task.delay(0.45, function()
 			ghost:Destroy()
 		end)
 	end
 end
 
--- 2-6. The fight.
+-- Thin streaks across the screen that sell speed.
+local function speedLines(scene: Frame, y: number, count: number, color: Color3)
+	local rng = Random.new()
+	for _ = 1, count do
+		local line = Instance.new("Frame")
+		line.BorderSizePixel = 0
+		line.BackgroundColor3 = color
+		line.BackgroundTransparency = 0.2
+		line.AnchorPoint = Vector2.new(0, 0.5)
+		local fromLeft = rng:NextNumber() < 0.5
+		line.Position = UDim2.fromScale(if fromLeft then -0.3 else 1, y + rng:NextNumber(-0.12, 0.12))
+		line.Size = UDim2.new(rng:NextNumber(0.15, 0.35), 0, 0, rng:NextInteger(1, 2) * 2)
+		line.ZIndex = 6
+		line.Parent = scene
+		local life = rng:NextNumber(0.12, 0.2)
+		Pixel.tween(line, life, {
+			Position = UDim2.fromScale(if fromLeft then 1 else -0.3, line.Position.Y.Scale),
+			BackgroundTransparency = 0.7,
+		}, Enum.EasingStyle.Linear)
+		task.delay(life, function()
+			line:Destroy()
+		end)
+	end
+end
+
+-- Name card: a hairline that draws out, the name typing in, an epithet.
+-- Returns a function that fades it away.
+local function nameCard(scene: Frame, name: string, epithet: string, side: string, accent: Color3): () -> ()
+	local left = side == "left"
+	local card = Instance.new("Frame")
+	card.BackgroundTransparency = 1
+	card.AnchorPoint = Vector2.new(if left then 0 else 1, 0)
+	card.Position = UDim2.fromScale(if left then 0.05 else 0.95, 0.13)
+	card.Size = UDim2.fromScale(0.34, 0.12)
+	card.ZIndex = 14
+	card.Parent = scene
+
+	local line = bar(card, accent, Vector2.new(if left then 0 else 1, 0), UDim2.fromScale(if left then 0 else 1, 0.62), 14)
+	Pixel.tween(line, 0.45, { Size = UDim2.new(1, 0, 0, 2) })
+
+	local title = text(card, name, P.White, UDim2.fromScale(0.5, 0.3), UDim2.fromScale(1, 0.46), 15)
+	title.TextXAlignment = if left then Enum.TextXAlignment.Left else Enum.TextXAlignment.Right
+	title.MaxVisibleGraphemes = 0
+	local titleStroke = outline(title, 2)
+
+	local sub = text(card, epithet, accent:Lerp(P.Bone, 0.4), UDim2.fromScale(0.5, 0.84), UDim2.fromScale(1, 0.2), 15)
+	sub.TextXAlignment = title.TextXAlignment
+	sub.TextTransparency = 1
+	local subStroke = outline(sub, 1)
+	subStroke.Transparency = 1
+
+	task.spawn(function()
+		local n = utf8.len(name) or #name
+		for i = 1, n do
+			title.MaxVisibleGraphemes = i
+			task.wait(0.05)
+		end
+		Pixel.tween(sub, 0.5, { TextTransparency = 0 })
+		Pixel.tween(subStroke, 0.5, { Transparency = 0 })
+	end)
+
+	return function()
+		Pixel.tween(title, 0.35, { TextTransparency = 1 })
+		Pixel.tween(titleStroke, 0.35, { Transparency = 1 })
+		Pixel.tween(sub, 0.35, { TextTransparency = 1 })
+		Pixel.tween(subStroke, 0.35, { Transparency = 1 })
+		Pixel.tween(line, 0.35, { BackgroundTransparency = 1 })
+		task.delay(0.4, function()
+			card:Destroy()
+		end)
+	end
+end
+
+---------------------------------------------------------------------------
+-- 1. Title
+---------------------------------------------------------------------------
+
+-- A restrained title: the map surfaces from black under light rain, two
+-- hairlines draw out, the name fades in. Any key moves on.
+function Battle.title(stage: any)
+	stage:setCinematic(false)
+	local scene = stage:newScene(P.Black)
+	local far = Battle.buildRuins(scene)
+	Pixel.tween(far, T.TitleFade + T.TitleHold + 2, { Position = far.Position + UDim2.fromScale(-0.02, 0) }, Enum.EasingStyle.Linear)
+
+	local shade = fill(scene, Color3.new(0, 0, 0), 0, 5)
+	Pixel.tween(shade, T.TitleFade, { BackgroundTransparency = 0.5 })
+	local floor = fill(scene, Color3.new(0, 0, 0), 0, 5)
+	local floorGradient = Instance.new("UIGradient")
+	floorGradient.Rotation = 90
+	floorGradient.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.55, 0.6),
+		NumberSequenceKeypoint.new(1, 0.1),
+	})
+	floorGradient.Parent = floor
+
+	local rain = stage:rain(scene, 6)
+	rain:setRate(Config.Rain.Rate * 0.3)
+
+	local leftLine = bar(scene, P.Bone, Vector2.new(1, 0.5), UDim2.fromScale(0.5, 0.52), 8)
+	local rightLine = bar(scene, P.Bone, Vector2.new(0, 0.5), UDim2.fromScale(0.5, 0.52), 8)
+	leftLine.BackgroundTransparency = 0.3
+	rightLine.BackgroundTransparency = 0.3
+
+	local title = text(scene, Config.Title, P.White, UDim2.fromScale(0.5, 0.45), UDim2.fromScale(0.62, 0.075), 9)
+	title.TextTransparency = 1
+	local titleStroke = outline(title, 3)
+	titleStroke.Transparency = 1
+	local subtitle = text(scene, Config.Subtitle, P.Bone, UDim2.fromScale(0.5, 0.57), UDim2.fromScale(0.4, 0.024), 9)
+	subtitle.TextTransparency = 1
+	local prompt = text(scene, Config.TitlePrompt, P.Bone, UDim2.fromScale(0.5, 0.8), UDim2.fromScale(0.3, 0.02), 9)
+	prompt.TextTransparency = 1
+
+	local pressed = false
+	stage:onAction(function(action)
+		if action ~= "skip" then
+			pressed = true
+		end
+	end)
+
+	task.wait(T.TitleFade * 0.35)
+	Pixel.tween(title, T.TitleFade, { TextTransparency = 0, Position = UDim2.fromScale(0.5, 0.44) })
+	Pixel.tween(titleStroke, T.TitleFade, { Transparency = 0 })
+	Pixel.tween(leftLine, T.TitleFade, { Size = UDim2.new(0.3, 0, 0, 2) })
+	Pixel.tween(rightLine, T.TitleFade, { Size = UDim2.new(0.3, 0, 0, 2) })
+	Stage.waitUntil(T.TitleFade * 0.6, function()
+		return pressed
+	end)
+	Pixel.tween(subtitle, 0.8, { TextTransparency = 0.1 })
+
+	Stage.waitUntil(T.TitleHold, function()
+		return pressed
+	end)
+	-- A slow breathing prompt until a key, or until it moves on alone.
+	local deadline = os.clock() + T.TitlePromptMax
+	local bright = false
+	while not pressed and os.clock() < deadline do
+		bright = not bright
+		Pixel.tween(prompt, 0.9, { TextTransparency = if bright then 0.15 else 0.75 }, Enum.EasingStyle.Sine)
+		Stage.waitUntil(0.9, function()
+			return pressed
+		end)
+	end
+	stage:onAction(nil)
+	stage:playSound(Config.Sounds.UiSelect, 0.5)
+
+	Pixel.tween(prompt, 0.2, { TextTransparency = 1 })
+	Pixel.tween(shade, 0.7, { BackgroundTransparency = 0 })
+	Pixel.tween(title, 0.6, { TextTransparency = 1 })
+	Pixel.tween(titleStroke, 0.6, { Transparency = 1 })
+	Pixel.tween(subtitle, 0.5, { TextTransparency = 1 })
+	Pixel.tween(leftLine, 0.6, { Size = UDim2.new(0, 0, 0, 2) })
+	Pixel.tween(rightLine, 0.6, { Size = UDim2.new(0, 0, 0, 2) })
+	task.wait(0.75)
+	rain:stop()
+end
+
+---------------------------------------------------------------------------
+-- 2. The CLASH button
+---------------------------------------------------------------------------
+
+-- Shows the single CLASH button and yields until it is pressed (click,
+-- tap, Enter / Space / gamepad A) or presses itself. Then plays the
+-- button's own cut animation.
+local function clashButton(stage: any, scene: Frame)
+	local holder = Instance.new("Frame")
+	holder.AnchorPoint = Vector2.new(0.5, 0.5)
+	holder.Position = UDim2.fromScale(0.5, 0.8)
+	holder.Size = UDim2.fromScale(0.2, 0.085)
+	holder.BackgroundColor3 = P.Black
+	holder.BackgroundTransparency = 0.25
+	holder.BorderSizePixel = 0
+	holder.ZIndex = 16
+	holder.Parent = scene
+	local scale = Instance.new("UIScale")
+	scale.Scale = 0.7
+	scale.Parent = holder
+	local stroke = Instance.new("UIStroke")
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Color = P.Crimson
+	stroke.Thickness = 2
+	stroke.Transparency = 1
+	stroke.Parent = holder
+
+	-- Soft glow behind the button.
+	local glow = Instance.new("Frame")
+	glow.AnchorPoint = Vector2.new(0.5, 0.5)
+	glow.Position = UDim2.fromScale(0.5, 0.8)
+	glow.Size = UDim2.fromScale(0.42, 0.2)
+	glow.BackgroundColor3 = P.Crimson
+	glow.BackgroundTransparency = 1
+	glow.BorderSizePixel = 0
+	glow.ZIndex = 15
+	glow.Parent = scene
+	local glowShape = Instance.new("UIGradient")
+	glowShape.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.5, 0.2),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	glowShape.Parent = glow
+
+	-- Corner brackets that close in on the button.
+	local brackets = {}
+	for i, corner in { Vector2.new(0, 0), Vector2.new(1, 0), Vector2.new(0, 1), Vector2.new(1, 1) } do
+		local b = Instance.new("Frame")
+		b.BackgroundTransparency = 1
+		b.AnchorPoint = corner
+		b.Position = UDim2.new(corner.X, (corner.X * 2 - 1) * 26, corner.Y, (corner.Y * 2 - 1) * 18)
+		b.Size = UDim2.fromOffset(14, 14)
+		b.ZIndex = 17
+		b.Parent = holder
+		local h = Instance.new("Frame")
+		h.BorderSizePixel = 0
+		h.BackgroundColor3 = P.White
+		h.AnchorPoint = corner
+		h.Position = UDim2.fromScale(corner.X, corner.Y)
+		h.Size = UDim2.new(1, 0, 0, 2)
+		h.ZIndex = 17
+		h.Parent = b
+		local v = h:Clone()
+		v.Size = UDim2.new(0, 2, 1, 0)
+		v.Parent = b
+		brackets[i] = { frame = b, corner = corner }
+	end
+
+	local label = text(holder, Config.ClashLabel, P.White, UDim2.fromScale(0.5, 0.5), UDim2.fromScale(0.8, 0.5), 18)
+	label.TextTransparency = 1
+	local hint = text(scene, Config.ClashHint, P.Bone, UDim2.fromScale(0.5, 0.88), UDim2.fromScale(0.24, 0.018), 16)
+	hint.TextTransparency = 1
+
+	local hit = Instance.new("TextButton")
+	hit.Text = ""
+	hit.BackgroundTransparency = 1
+	hit.Size = UDim2.fromScale(1, 1)
+	hit.ZIndex = 19
+	hit.Parent = holder
+
+	-- Appear.
+	stage:playSound(Config.Sounds.UiMove, 0.5)
+	Pixel.tween(scale, 0.35, { Scale = 1 }, Enum.EasingStyle.Back)
+	Pixel.tween(stroke, 0.35, { Transparency = 0 })
+	Pixel.tween(label, 0.35, { TextTransparency = 0 })
+	Pixel.tween(hint, 0.6, { TextTransparency = 0.2 })
+	for _, b in brackets do
+		Pixel.tween(b.frame, 0.4, { Position = UDim2.new(b.corner.X, (b.corner.X * 2 - 1) * 6, b.corner.Y, (b.corner.Y * 2 - 1) * 6) }, Enum.EasingStyle.Quad)
+	end
+
+	local pressed = false
+	local function press()
+		pressed = true
+	end
+	hit.Activated:Connect(press)
+	hit.MouseEnter:Connect(function()
+		Pixel.tween(holder, 0.12, { BackgroundTransparency = 0.05 })
+	end)
+	hit.MouseLeave:Connect(function()
+		Pixel.tween(holder, 0.12, { BackgroundTransparency = 0.25 })
+	end)
+	stage:onAction(function(action)
+		if action == "confirm" then
+			press()
+		end
+	end)
+
+	-- Pulse while waiting. Presses itself after ClashPromptAuto seconds.
+	local deadline = os.clock() + T.ClashPromptAuto
+	local up = false
+	while not pressed and os.clock() < deadline and stage:alive(holder) do
+		up = not up
+		Pixel.tween(glow, 0.7, { BackgroundTransparency = if up then 0.35 else 0.75 }, Enum.EasingStyle.Sine)
+		Pixel.tween(stroke, 0.7, { Thickness = if up then 3 else 2 }, Enum.EasingStyle.Sine)
+		Stage.waitUntil(0.7, function()
+			return pressed
+		end)
+	end
+	stage:onAction(nil)
+	hit.Active = false
+
+	-- The button's own animation: pop, a blade-cut through it, the panel
+	-- collapses into a hairline that runs across the whole screen.
+	stage:playSound(Config.Sounds.UiSelect, 0.8)
+	label.TextColor3 = P.Crimson
+	Pixel.tween(scale, 0.08, { Scale = 1.12 })
+	Pixel.tween(glow, 0.08, { BackgroundTransparency = 0 })
+	task.wait(0.08)
+	local cut = Instance.new("Frame")
+	cut.AnchorPoint = Vector2.new(0, 0.5)
+	cut.Position = UDim2.fromScale(-0.1, 0.5)
+	cut.Size = UDim2.new(0, 0, 0, 3)
+	cut.Rotation = -8
+	cut.BackgroundColor3 = P.White
+	cut.BorderSizePixel = 0
+	cut.ZIndex = 20
+	cut.Parent = holder
+	Pixel.tween(cut, 0.12, { Size = UDim2.new(1.2, 0, 0, 3) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	task.wait(0.12)
+	stage:shake(0.2, 6)
+	for _, b in brackets do
+		Pixel.tween(b.frame, 0.2, { Position = UDim2.new(b.corner.X, (b.corner.X * 2 - 1) * 40, b.corner.Y, (b.corner.Y * 2 - 1) * 30) })
+	end
+	Pixel.tween(label, 0.15, { TextTransparency = 1 })
+	Pixel.tween(hint, 0.15, { TextTransparency = 1 })
+	Pixel.tween(holder, 0.2, { Size = UDim2.new(0.2, 0, 0, 2), BackgroundTransparency = 0, BackgroundColor3 = P.White }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	Pixel.tween(glow, 0.25, { BackgroundTransparency = 1 })
+	task.wait(0.2)
+	stroke.Enabled = false
+	Pixel.tween(holder, math.max(0.05, T.ClashButton - 0.4), { Size = UDim2.new(1.2, 0, 0, 2) }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	stage:flash(P.White, 0.03, 0.02, 0.2)
+	task.wait(math.max(0.05, T.ClashButton - 0.4))
+	Pixel.tween(holder, 0.2, { BackgroundTransparency = 1 })
+	task.delay(0.25, function()
+		holder:Destroy()
+		glow:Destroy()
+		hint:Destroy()
+	end)
+end
+
+---------------------------------------------------------------------------
+-- 3. The opening
+---------------------------------------------------------------------------
+
 function Battle.fight(stage: any)
 	stage:setCinematic(true)
 
-	-- Cut to black.
-	stage:newScene(P.Black)
-	task.wait(T.CutToBlack)
-
-	-- Reveal: the hero hangs in the air above the ruins in heavy rain.
+	-- The rainy sky opens out of black.
 	local scene = stage:newScene(P.Black)
-	local far, near = Battle.buildRuins(scene)
-	stage:particles(scene, 60, Color3.fromRGB(60, 62, 72), 6, 3, Rect.new(0, 0.6, 1, 0.9))
-	stage:particles(scene, 60, P.Ember, 3, 3, Rect.new(0, 0.75, 1, 0.95))
+	local sky = Battle.buildSky(scene)
+	stage:particles(scene, 60, P.Ember, 3, 3, Rect.new(0, 0.75, 1, 0.98))
 	local rain = stage:rain(scene, 6)
 	stage:playSound(Config.Sounds.Rain, 0.4, true)
+	Pixel.tween(sky, 40, { Position = sky.Position + UDim2.fromScale(-0.05, 0.01) }, Enum.EasingStyle.Linear)
 
-	local cover = Instance.new("Frame")
-	cover.Size = UDim2.fromScale(1, 1)
-	cover.BackgroundColor3 = Color3.new(0, 0, 0)
-	cover.BorderSizePixel = 0
-	cover.ZIndex = 15
-	cover.Parent = scene
-	Pixel.tween(cover, 1.2, { BackgroundTransparency = 1 })
+	local cover = fill(scene, Color3.new(0, 0, 0), 0, 15)
+	Pixel.tween(cover, T.SkyReveal, { BackgroundTransparency = 1 })
+	task.wait(T.SkyReveal * 0.8)
+	lightning(stage)
+	task.wait(0.3)
 
-	local heroPos = UDim2.fromScale(0.3, 0.52)
-	local hero = char(scene, "Reaper", heroPos, 0.3, 7)
+	-- KAZEA flash-steps into the air above the ruins.
+	local heroHome = K.HeroHome
+	local hero = char(scene, "Reaper", heroHome, K.HeroHeight, 7)
+	hero.Visible = false
+	local heroAt = Vector2.new(heroHome.X.Scale, heroHome.Y.Scale - K.HeroHeight * 0.5)
+	stage:playSound(Config.Sounds.FlashStep, 0.8)
+	speedLines(scene, heroAt.Y, 5, P.White)
+	rain:freeze(heroAt, Config.Rain.FreezeRadius * 0.7, T.HeroArrive)
+	stage:shockwave(scene, heroAt, P.White, 0.02, 0.4, 0.3, 9)
+	task.wait(0.12)
+	hero.Visible = true
+	afterimages(scene, "Reaper", hero, 3, P.Crimson, "right", -1)
 
-	-- Hover bob in whole pixel steps.
 	local hovering = true
 	task.spawn(function()
 		local up = false
 		while hovering and stage:alive(hero) do
 			up = not up
-			hero.Position = heroPos + UDim2.fromOffset(0, up and -6 or 0)
+			hero.Position = heroHome + UDim2.fromOffset(0, up and -6 or 0)
 			task.wait(0.45)
 		end
 	end)
+	task.wait(T.HeroArrive * 0.5)
 
-	-- Slow parallax drift.
-	Pixel.tween(far, T.Reveal + T.RivalArrives, { Position = UDim2.fromScale(0.47, 0.86) }, Enum.EasingStyle.Linear)
-	Pixel.tween(near, T.Reveal + T.RivalArrives, { Position = UDim2.fromScale(0.44, 1.02) }, Enum.EasingStyle.Linear)
+	local hideHeroCard = nameCard(scene, Config.HeroName, Config.HeroEpithet, "left", P.Crimson)
+	task.wait(T.NameCard)
+	hideHeroCard()
 
-	task.wait(T.Reveal * 0.55)
-	lightning(stage)
-	task.wait(T.Reveal * 0.45)
-
-	-- The rival is simply there after the next lightning strike.
-	local rivalPos = UDim2.fromScale(0.78, 0.8)
-	local rival = char(scene, "Sovereign", rivalPos, 0.44, 7, "left")
+	-- THE SOVEREIGN is simply there after the next lightning strike.
+	local rivalHome = K.RivalHome
+	local rival = char(scene, "Sovereign", rivalHome, K.RivalHeight, 7, "left")
 	rival.Visible = false
 	lightning(stage)
 	task.wait(0.06)
 	rival.Visible = true
-	stage:particles(scene, 30, P.RivalBlade, 8, 6, Rect.new(0.8, 0.4, 0.9, 0.8))
-	local nameTag = Stage.label(scene, Config.RivalName, UDim2.fromScale(0.64, 0.24), UDim2.fromScale(0.3, 0.035), P.Gold, 12)
-	nameTag.TextXAlignment = Enum.TextXAlignment.Center
-	nameTag.TextTransparency = 1
-	Pixel.tween(nameTag, 0.6, { TextTransparency = 0 })
+	stage:particles(scene, 20, P.RivalBlade, 6, 6, Rect.new(rivalHome.X.Scale - 0.06, 0.2, rivalHome.X.Scale + 0.06, rivalHome.Y.Scale))
+	local hideRivalCard = nameCard(scene, Config.RivalName, Config.RivalEpithet, "right", P.Gold)
 	task.wait(T.RivalArrives)
-	Pixel.tween(nameTag, 0.3, { TextTransparency = 1 })
+	hideRivalCard()
 
-	-- Blocked strike: KAZE lunges, the Sovereign does not even move.
+	-- One clear action. Waits for the player (or presses itself).
+	clashButton(stage, scene)
 	hovering = false
-	hero:Destroy()
-	local strike = char(scene, "ReaperStrike", heroPos, 0.3, 7)
-	Pixel.tween(strike, 0.18, { Position = UDim2.fromScale(0.62, 0.66) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
-	task.wait(0.18)
-	stage:playSound(Config.Sounds.Clang, 0.8)
-	stage:slashFx(scene, "FxSlash", Vector2.new(0.7, 0.5), 0.35, P.Gold)
-	stage:burst(scene, Vector2.new(0.7, 0.52), P.Gold, 18)
-	stage:burst(scene, Vector2.new(0.7, 0.52), P.White, 10)
-	stage:shockwave(scene, Vector2.new(0.7, 0.52), P.White, 0.05, 0.3, 0.3)
-	stage:shake(0.35, 10)
-	task.wait(0.25)
-	Pixel.tween(strike, 0.35, { Position = UDim2.fromScale(0.36, 0.56) }, Enum.EasingStyle.Quad)
-	task.wait(T.BlockedStrike - 0.43)
 
-	-- Release: the screen sinks to black, crimson pressure, new form.
-	local dark = Instance.new("Frame")
-	dark.Size = UDim2.fromScale(1, 1)
-	dark.BackgroundColor3 = Color3.new(0, 0, 0)
-	dark.BackgroundTransparency = 1
-	dark.BorderSizePixel = 0
-	dark.ZIndex = 10
-	dark.Parent = scene
-	Pixel.tween(dark, 0.4, { BackgroundTransparency = 0.15 })
-	local heroAt = strike.Position
-	local glowSil = Stage.character("ReaperStrike", { tint = if Stage.hasImage("ReaperStrike") then P.Crimson else P.White, face = "right" })
+	-- Flash-step exchanges above the ruins.
+	for i, at in K.Exchanges do
+		stage:playSound(Config.Sounds.FlashStep, 0.7)
+		afterimages(scene, "Reaper", hero, 2, P.Crimson, "right")
+		afterimages(scene, "Sovereign", rival, 2, P.RivalBlade, "left", -1)
+		local heroFrom = Vector2.new(hero.Position.X.Scale, hero.Position.Y.Scale - K.HeroHeight * 0.5)
+		rain:freeze(heroFrom, Config.Rain.FreezeRadius * 0.6, T.Exchange * 2)
+		hero.Visible = false
+		rival.Visible = false
+		speedLines(scene, at.Y, 6, if i % 2 == 0 then P.RivalBlade else P.White)
+		task.wait(0.1)
+
+		-- Both appear at the meeting point, blades locked.
+		hero.Position = UDim2.fromScale(at.X - 0.07, at.Y + K.HeroHeight * 0.5)
+		rival.Position = UDim2.fromScale(at.X + 0.07, at.Y + K.RivalHeight * 0.45)
+		hero.Visible = true
+		rival.Visible = true
+		stage:playSound(Config.Sounds.Clang, 0.8)
+		stage:slashFx(scene, "FxSlash", at, 0.3, P.Gold, i % 2 == 0)
+		stage:burst(scene, at, P.Gold, 16)
+		stage:burst(scene, at, P.White, 8)
+		stage:shockwave(scene, at, P.White, 0.04, 0.35, 0.3, 9)
+		rain:freeze(at, Config.Rain.FreezeRadius * 0.5, T.Exchange)
+		stage:shake(0.25, 8 + i * 3)
+		stage:flash(P.White, 0.02, 0.01, 0.12)
+		task.wait(T.Exchange)
+	end
+
+	-- They break apart to their own sides of the sky.
+	Pixel.tween(hero, 0.25, { Position = heroHome }, Enum.EasingStyle.Quad)
+	Pixel.tween(rival, 0.25, { Position = rivalHome }, Enum.EasingStyle.Quad)
+	task.wait(0.35)
+
+	-- Release: the sky sinks to black, crimson pressure, KAZEA's new form.
+	local dark = fill(scene, Color3.new(0, 0, 0), 1, 10)
+	Pixel.tween(dark, 0.3, { BackgroundTransparency = 0.2 })
+	local glowSil = Stage.character("Reaper", { tint = P.Crimson, face = "right" })
 	glowSil.Parent = scene
-	Stage.place(glowSil, strike.AnchorPoint, heroAt, strike.Size, 11)
-	strike:Destroy()
-	rain:freeze(Vector2.new(heroAt.X.Scale, heroAt.Y.Scale - 0.15), 0.16, T.Release)
-	task.wait(0.5)
+	Stage.place(glowSil, hero.AnchorPoint, hero.Position, hero.Size, 11)
+	hero:Destroy()
+	local releaseAt = Vector2.new(heroHome.X.Scale, heroHome.Y.Scale - K.HeroHeight * 0.5)
+	rain:freeze(releaseAt, 0.16, T.Release)
+	task.wait(0.35)
 
 	stage:playSound(Config.Sounds.Release, 0.9)
-	local word = titleText(scene, Config.ReleaseWord, P.Crimson, 0, 0.2, 0.09, 13)
+	local word = text(scene, Config.ReleaseWord, P.Crimson, UDim2.fromScale(0.5, 0.2), UDim2.fromScale(0.6, 0.08), 13)
+	outline(word, 3)
+	word.MaxVisibleGraphemes = 0
 	local wordLen = #Config.ReleaseWord
 	for i = 1, wordLen do
 		word.MaxVisibleGraphemes = i
-		task.wait(0.05)
+		task.wait(0.04)
 	end
 	stage:flash(P.Crimson, 0.03, 0.05, 0.3)
-	stage:shake(0.8, 16)
+	stage:shake(0.6, 14)
 	glowSil:Destroy()
-	local released = char(scene, "ReaperReleased", heroAt, 0.32, 11)
-	stage:particles(scene, T.Release + T.FlashStep, P.Crimson, 45, 10, Rect.new(heroAt.X.Scale - 0.08, 0, heroAt.X.Scale + 0.08, heroAt.Y.Scale))
-	stage:shockwave(scene, Vector2.new(heroAt.X.Scale, heroAt.Y.Scale - 0.15), P.Crimson, 0.05, 0.9, 0.6, 12)
-	task.wait(T.Release - 0.5 - wordLen * 0.05)
-	Pixel.tween(word, 0.25, { TextTransparency = 1 })
-	Pixel.tween(dark, 0.3, { BackgroundTransparency = 1 })
+	local released = char(scene, "ReaperReleased", heroHome, K.HeroHeight * 1.05, 11)
+	stage:particles(scene, T.Release + T.FinalClash, P.Crimson, 40, 10, Rect.new(releaseAt.X - 0.07, 0.1, releaseAt.X + 0.07, heroHome.Y.Scale))
+	stage:shockwave(scene, releaseAt, P.Crimson, 0.05, 0.9, 0.5, 12)
+	task.wait(math.max(0.2, T.Release - 0.35 - wordLen * 0.04))
+	Pixel.tween(word, 0.2, { TextTransparency = 1 })
+	Pixel.tween(dark, 0.25, { BackgroundTransparency = 1 })
 	Stage.setZ(released, 7)
 
-	-- Flash step: KAZE is gone; rain around him freezes and vanishes.
+	-- Final collision: KAZEA flash-steps in, crimson crescent meets pale blade.
 	stage:playSound(Config.Sounds.FlashStep, 0.8)
-	afterimages(scene, "ReaperReleased", released, 3)
-	local vanishAt = Vector2.new(released.Position.X.Scale, released.Position.Y.Scale - 0.15)
+	afterimages(scene, "ReaperReleased", released, 3, P.Crimson, "right")
 	released.Visible = false
-	rain:freeze(vanishAt, Config.Rain.FreezeRadius, T.FlashStep)
-	stage:shockwave(scene, vanishAt, P.White, 0.02, 0.5, 0.25, 9)
-	task.wait(T.FlashStep * 0.55)
-
-	-- Reappears in the air right in front of the Sovereign.
-	released.Position = UDim2.fromScale(0.6, 0.6)
+	rain:freeze(releaseAt, Config.Rain.FreezeRadius, T.FinalClash)
+	speedLines(scene, 0.45, 8, P.Crimson)
+	task.wait(0.16)
+	released.Position = UDim2.fromScale(0.56, rivalHome.Y.Scale + 0.02)
 	released.Visible = true
-	afterimages(scene, "ReaperReleased", released, 2)
-	rain:freeze(Vector2.new(0.6, 0.45), Config.Rain.FreezeRadius * 0.6, T.FlashStep)
-	task.wait(T.FlashStep * 0.45)
+	local meet = Vector2.new(0.66, rivalHome.Y.Scale - K.RivalHeight * 0.5)
+	stage:projectileFx(scene, "FxCrescent", Vector2.new(0.52, meet.Y), meet, 0.42, 0.18, P.Crimson)
+	stage:projectileFx(scene, "FxPaleBlade", Vector2.new(0.9, meet.Y), meet, 0.28, 0.18, P.RivalBlade)
+	task.wait(0.18)
 
-	-- Final clash: a crimson crescent meets the pale blade.
-	stage:projectileFx(scene, "FxCrescent", Vector2.new(0.55, 0.5), Vector2.new(0.74, 0.5), 0.45, 0.22, P.Crimson)
-	stage:projectileFx(scene, "FxPaleBlade", Vector2.new(0.9, 0.5), Vector2.new(0.76, 0.5), 0.3, 0.22, P.RivalBlade)
-	task.wait(0.22)
-
+	-- Impact frame: white world, black silhouettes.
 	local heroSil = silhouetteOf(scene, "ReaperReleased", released, Color3.new(0, 0, 0))
 	local rivalSil = silhouetteOf(scene, "Sovereign", rival, Color3.new(0, 0, 0), "left")
 	stage:playSound(Config.Sounds.Impact, 1)
-	-- Impact frame: white world, black silhouettes.
-	local white = Instance.new("Frame")
-	white.Size = UDim2.fromScale(1, 1)
-	white.BackgroundColor3 = P.White
-	white.BorderSizePixel = 0
-	white.ZIndex = 7
-	white.Parent = scene
+	local white = fill(scene, P.White, 0, 7)
 	heroSil.Visible = true
 	rivalSil.Visible = true
 	Stage.setZ(heroSil, 8)
 	Stage.setZ(rivalSil, 8)
 	rain:clearAll(0.6)
-	stage:shake(1.2, 28)
+	stage:shake(1.1, 26)
 	task.wait(0.14)
 	white:Destroy()
 	heroSil:Destroy()
 	rivalSil:Destroy()
-	stage:burst(scene, Vector2.new(0.74, 0.5), P.Crimson, 30)
-	stage:burst(scene, Vector2.new(0.74, 0.5), P.RivalBlade, 30)
-	stage:shockwave(scene, Vector2.new(0.74, 0.5), P.White, 0.05, 1.6, 0.7)
-	task.wait(T.FinalClash - 0.36)
+	stage:burst(scene, meet, P.Crimson, 30)
+	stage:burst(scene, meet, P.RivalBlade, 30)
+	stage:shockwave(scene, meet, P.White, 0.05, 1.6, 0.7)
+	task.wait(math.max(0.2, T.FinalClash - 0.5))
 
-	-- White-out.
+	-- White-out, one closing line, then on to race select.
 	rain:stop()
 	stage:stopLoops(T.WhiteOut)
 	stage.flashFrame.BackgroundColor3 = P.White
 	Pixel.tween(stage.flashFrame, T.WhiteOut, { BackgroundTransparency = 0 })
 	task.wait(T.WhiteOut)
+	local closing = text(stage.flashFrame, Config.ClosingLine, P.Ink, UDim2.fromScale(0.5, 0.5), UDim2.fromScale(0.6, 0.026), 26)
+	closing.TextTransparency = 1
+	Pixel.tween(closing, 0.6, { TextTransparency = 0 })
+	task.wait(T.Closing)
+	Pixel.tween(closing, 0.4, { TextTransparency = 1 })
+	task.wait(0.4)
+	closing:Destroy()
 end
 
 return Battle
 ]]></string>
       </Properties>
     </Item>
-    <Item class="ModuleScript" referent="2">
+    <Item class="ModuleScript" referent="4">
       <Properties>
         <string name="Name">Config</string>
         <string name="Source"><![CDATA[--!strict
@@ -531,10 +1423,17 @@ return Battle
 local Config = {}
 
 Config.Title = "HOLLOW PIXEL"
-Config.Subtitle = "TURN-BASED COMBAT"
+Config.Subtitle = "A TURN-BASED SPIRIT RPG"
+Config.TitlePrompt = "PRESS ANY KEY"
 
--- Original cast of the opening fight.
-Config.HeroName = "KAZE"
+-- Original cast of the opening. The intro is about KAZEA; the player's own
+-- character is created afterwards (race, then the universal avatar).
+Config.HeroName = "KAZEA"
+Config.HeroEpithet = "THE EDGE OF THE STORM"
+Config.RivalEpithet = "HE WHO WAS WAITING"
+Config.ClashLabel = "CLASH"
+Config.ClashHint = "ENTER / A / CLICK"
+Config.ClosingLine = "THE STORM REMEMBERS THIS CLASH."
 Config.RivalName = "THE SOVEREIGN"
 Config.ReleaseWord = "RELEASE"
 
@@ -564,10 +1463,12 @@ Config.Images = {
 	Reaper = "rbxassetid://71480025137253",
 	ReaperReleased = "rbxassetid://75373043990630",
 	Sovereign = "rbxassetid://136797786629505",
-	Hollow = "rbxassetid://121887768683376",
-	Arrancar = "rbxassetid://75291483729568",
-	Quincy = "rbxassetid://92469078600370",
-	Ruins = "rbxassetid://119751266561805", -- 16:9 battle background
+	Ruins = "rbxassetid://119751266561805", -- 16:9 illustrated map: title + combat
+	SkyRain = "rbxassetid://89187287541671", -- 16:9 illustrated rainy sky over the ruins: the clash
+	-- Race emblems (transparent). Race select shows these, never characters.
+	EmblemShinigami = "rbxassetid://106245672114441",
+	EmblemHollow = "rbxassetid://112334077371512",
+	EmblemArrancar = "rbxassetid://100403816722129",
 	-- Attack effects (transparent images), animated in code.
 	FxSlash = "rbxassetid://96412240681429", -- sword arc
 	FxCrescent = "rbxassetid://112263087863570", -- flying crimson crescent wave
@@ -581,6 +1482,10 @@ Config.Images = {
 -- Anything not listed is treated as 1024 x 1024.
 Config.ImageSizes = {
 	Ruins = Vector2.new(1376, 768),
+	SkyRain = Vector2.new(1376, 768),
+	EmblemShinigami = Vector2.new(1254, 1254),
+	EmblemHollow = Vector2.new(1254, 1254),
+	EmblemArrancar = Vector2.new(1254, 1254),
 	FxSlash = Vector2.new(1672, 941),
 	FxCrescent = Vector2.new(1536, 1024),
 	FxArrow = Vector2.new(1672, 941),
@@ -600,9 +1505,6 @@ Config.ImageFacing = {
 	Reaper = "right",
 	ReaperReleased = "right",
 	Sovereign = "left",
-	Hollow = "left",
-	Arrancar = "left",
-	Quincy = "right",
 }
 
 -- Optional server hook. If a RemoteEvent with this name exists in
@@ -612,16 +1514,21 @@ Config.SubmitRemoteName = "SubmitCharacter"
 
 -- Seconds.
 Config.Timing = {
-	TitleStamp = 1.2, -- letters stamping in
-	TitleHold = 2.2, -- title held before the cut (any key shortens it)
 	CutToBlack = 0.7,
-	Reveal = 3.0, -- hero hanging above the ruins in the rain
-	RivalArrives = 1.6,
-	BlockedStrike = 1.5,
-	Release = 2.2,
-	FlashStep = 1.3,
-	FinalClash = 2.2,
+	TitleFade = 1.6, -- title fading in over the map
+	TitleHold = 2.4, -- held before the prompt appears
+	TitlePromptMax = 6, -- the title moves on by itself after this
+	SkyReveal = 1.4, -- black opening onto the rainy sky
+	HeroArrive = 1.0, -- KAZEA flash-steps in
+	NameCard = 2.0, -- name card held
+	RivalArrives = 1.8,
+	ClashPromptAuto = 15, -- CLASH presses itself after this (never stuck)
+	ClashButton = 0.55, -- the button's own cut animation
+	Exchange = 0.42, -- one flash-step exchange above the ruins
+	Release = 1.6,
+	FinalClash = 2.0,
 	WhiteOut = 0.9,
+	Closing = 2.2, -- closing line on white before race select
 	MenuTween = 0.25, -- focus / panel tweens in race select and customize
 	ScreenFade = 0.5, -- fades between race select and customize
 }
@@ -691,13 +1598,11 @@ Config.SpriteColors = {
 	D = P.Roof,
 	x = P.WallShade,
 	n = P.Sand,
-	E = Color3.fromRGB(60, 120, 230), -- Quincy trim
-	A = Color3.fromRGB(170, 230, 255), -- bow of light
 }
 
 Config.Sprites = {}
 
--- KAZE, the player's swordsman: black robe, white sash, blade held low.
+-- KAZEA, the opening's swordsman: black robe, white sash, blade held low.
 Config.Sprites.Reaper = {
 	"....hhhh......",
 	"...hhhhhh.....",
@@ -721,7 +1626,7 @@ Config.Sprites.Reaper = {
 	".www....www...",
 }
 
--- KAZE mid-strike, blade thrust forward.
+-- KAZEA mid-strike, blade thrust forward.
 Config.Sprites.ReaperStrike = {
 	"....hhhh..........",
 	"...hhhhhh.........",
@@ -745,7 +1650,7 @@ Config.Sprites.ReaperStrike = {
 	"ww.........ww.....",
 }
 
--- KAZE released: white hair, tattered white half-cape with crimson lining,
+-- KAZEA released: white hair, tattered white half-cape with crimson lining,
 -- blade burning crimson. Kept distinct from any existing anime design.
 Config.Sprites.ReaperReleased = {
 	"...WWWWW.......",
@@ -801,353 +1706,453 @@ Config.Sprites.Sovereign = {
 	"...kk......kk.....",
 }
 
--- A masked hollow (race card + preview).
-Config.Sprites.Hollow = {
-	"....WWWWWWWW....",
-	"...WWWWWWWWWW...",
-	"..WWkkWWWWkkWW..",
-	"..WWkYWWWWYkWW..",
-	"..WWWWWWWWWWWW..",
-	"..WRWWWWWWWWRW..",
-	"...WkWkWkWkWW...",
-	"....kkkkkkkk....",
-	"..kkkkkkkkkkkk..",
-	".kkkk.kkkk.kkkk.",
-	"kkk...kkkk...kkk",
-	"Wk....kkkk....kW",
-	"W.....kk.kk....W",
-	"......kk..kk....",
+-- Where the clash happens: each flash-step exchange is a meeting point on
+-- screen (0-1) above the ruins. KAZEA and THE SOVEREIGN vanish and collide
+-- there in order. Add or remove entries to change the number of exchanges.
+Config.Clash = {
+	Exchanges = {
+		Vector2.new(0.52, 0.36),
+		Vector2.new(0.3, 0.24),
+		Vector2.new(0.7, 0.5),
+	},
+	HeroHome = UDim2.fromScale(0.27, 0.62),
+	RivalHome = UDim2.fromScale(0.76, 0.56),
+	HeroHeight = 0.28,
+	RivalHeight = 0.36,
 }
 
--- An arrancar: mask fragment on the left of the face, white uniform,
--- hollow hole in the chest, black sash.
-Config.Sprites.Arrancar = {
-	"....hhhh......",
-	"...hhhhhh.....",
-	"..hWWWsssh....",
-	"...WRWsks.....",
-	"...WWWsss.....",
-	"....WWss......",
-	"...wwwwww.....",
-	"..wwwwwwww....",
-	".wwwwddwwww...",
-	".ww.wddww.ww..",
-	".ww.wwwww.ww..",
-	".ss.BBBBB.ss..",
-	"....wwwww.....",
-	"...wwwwwww....",
-	"...wwwwwww....",
-	"...www.www....",
-	"...www.www....",
-	"...ww...ww....",
-	"...BB...BB....",
-	"..BBB...BBB...",
-}
-
--- A quincy: white coat with blue trim, bow of light in the right hand.
-Config.Sprites.Quincy = {
-	"....hhhh......",
-	"...hhhhhh....A",
-	"..hhssssh...A.",
-	"...skssks...A.",
-	"....ssss....A.",
-	"...WWEEWW...A.",
-	"..WWWEEWWWssA.",
-	".WWWWWEWWWW.A.",
-	".WW.WWWW.WW.A.",
-	".Ws.WWWW.....A",
-	"....WWWW......",
-	"...WWWWWW.....",
-	"...WEWWWEW....",
-	"..WWWWWWWWW...",
-	"..WWWWWWWWW...",
-	"..WEW..WEW....",
-	"..WWW..WWW....",
-	"..WW....WW....",
-	"..EE....EE....",
-	".EEE....EEE...",
-}
-
--- Races offered after the intro. Exactly these three.
--- Sprite: key in Config.Sprites. Colors: sprite colour overrides for this
--- race's default look. Accent: the colour its card lights up with.
--- Options: what customization can change, each a sprite colour key with a
--- list of choices. "aura" is special: it tints particles and the backdrop.
+-- Races offered after the intro. Exactly these three. The race UI shows
+-- only the emblem image, light, fog and particles: no characters.
+-- Emblem: key in Config.Images. Accent: the colour the screen lights with.
+-- Backdrop: the environment drawn behind the race (RaceSelect.backdrop).
 Config.Races = {
 	{
 		Id = "Shinigami",
 		Name = "SHINIGAMI",
 		Tagline = "BLADE-BEARER OF THE SOUL CITY",
-		Sprite = "Reaper",
+		Lines = { "DISCIPLINED SWORDPLAY", "SPIRIT-BLADE RELEASE" },
+		Emblem = "EmblemShinigami",
 		Accent = P.Spirit,
 		Backdrop = "City",
-		Colors = {},
-		Options = {
-			{ Name = "HAIR", Key = "h", Choices = {
-				P.Hair, Color3.fromRGB(30, 30, 36), Color3.fromRGB(240, 150, 40), Color3.fromRGB(230, 230, 240), Color3.fromRGB(70, 90, 170),
-			} },
-			{ Name = "EYES", Key = "k", Choices = {
-				Color3.fromRGB(16, 10, 12), Color3.fromRGB(120, 70, 30), P.Spirit, P.Gold,
-			} },
-			{ Name = "SASH", Key = "w", Choices = {
-				P.Sash, P.Blood, P.Gold, Color3.fromRGB(110, 70, 180),
-			} },
-			{ Name = "AURA", Key = "aura", Choices = {
-				P.Spirit, P.Crimson, P.Gold, Color3.fromRGB(150, 90, 255),
-			} },
-		},
 	},
 	{
 		Id = "Hollow",
 		Name = "HOLLOW",
-		-- Hollows can later evolve into an arrancar (Config.Sprites.Arrancar);
-		-- the combat prototype uses that form as the Hollow's Release.
-		Evolution = "Arrancar",
 		Tagline = "HUNGER BEHIND A WHITE MASK",
-		Sprite = "Hollow",
+		Lines = { "FERAL CLAWS, LIFE DRAIN", "EVOLVES IN BATTLE" },
+		Emblem = "EmblemHollow",
 		Accent = P.Crimson,
 		Backdrop = "Desert",
-		Colors = {},
-		Options = {
-			{ Name = "MARKINGS", Key = "R", Choices = {
-				P.Blood, Color3.fromRGB(40, 120, 220), P.Gold, Color3.fromRGB(40, 40, 40),
-			} },
-			{ Name = "EYES", Key = "Y", Choices = {
-				P.Gold, P.Crimson, P.Spirit, P.White,
-			} },
-			{ Name = "BODY", Key = "k", Choices = {
-				Color3.fromRGB(16, 10, 12), Color3.fromRGB(50, 20, 60), Color3.fromRGB(20, 40, 50),
-			} },
-			{ Name = "AURA", Key = "aura", Choices = {
-				P.Crimson, Color3.fromRGB(150, 90, 255), P.Gold, P.Spirit,
-			} },
-		},
 	},
 	{
-		Id = "Quincy",
-		Name = "QUINCY",
-		Tagline = "ARCHER OF GATHERED SPIRIT LIGHT",
-		Sprite = "Quincy",
-		Accent = Color3.fromRGB(120, 190, 255),
-		Backdrop = "Spire",
-		Colors = { h = Color3.fromRGB(28, 32, 60) },
-		Options = {
-			{ Name = "HAIR", Key = "h", Choices = {
-				Color3.fromRGB(28, 32, 60), Color3.fromRGB(230, 230, 240), Color3.fromRGB(240, 200, 90), Color3.fromRGB(120, 60, 40),
-			} },
-			{ Name = "TRIM", Key = "E", Choices = {
-				Color3.fromRGB(60, 120, 230), P.Gold, Color3.fromRGB(110, 70, 180), Color3.fromRGB(40, 40, 50),
-			} },
-			{ Name = "BOW", Key = "A", Choices = {
-				Color3.fromRGB(170, 230, 255), P.Gold, Color3.fromRGB(200, 160, 255), P.White,
-			} },
-			{ Name = "AURA", Key = "aura", Choices = {
-				Color3.fromRGB(120, 190, 255), P.White, P.Gold, Color3.fromRGB(150, 90, 255),
-			} },
-		},
+		Id = "Arrancar",
+		Name = "ARRANCAR",
+		Tagline = "A HOLLOW THAT BROKE ITS MASK",
+		Lines = { "PIERCING VOID LANCE", "AWAKENED SEALED BLADE" },
+		Emblem = "EmblemArrancar",
+		Accent = Color3.fromRGB(196, 232, 110),
+		Backdrop = "Palace",
+	},
+}
+
+-- The universal avatar: one body for every race, built in layers (body,
+-- outfit, hair) from AvatarArt.luau. Race never changes it; the race only
+-- themes the screen around it.
+Config.Avatar = {
+	IdleFrameTime = 0.55, -- seconds per breathing frame
+	-- The slash: poses from AvatarArt.Poses with how long each is held.
+	Slash = {
+		{ Pose = "Windup", Time = 0.14 },
+		{ Pose = "Strike", Time = 0.28 },
+	},
+	PreviewSlashEvery = 4.5, -- customization preview slashes on its own (0 = off)
+	-- INTEGRATION POINT for rigged 3D animation. The avatar here is a 2D
+	-- pixel sprite animated by frame swaps, so nothing loads these. When a
+	-- rigged character exists, put its Animation asset ids here and call
+	-- Avatar.playRigAnimation(animator, "Idle" / "Slash").
+	AnimationIds = {
+		Idle = "",
+		Slash = "",
+	},
+	-- Fixed colours (keys from AvatarArt).
+	BaseColors = {
+		k = Color3.fromRGB(18, 14, 22),
+		s = Color3.fromRGB(240, 198, 162),
+		S = Color3.fromRGB(196, 142, 112),
+		e = Color3.fromRGB(30, 24, 40),
+		p = Color3.fromRGB(30, 28, 36),
+		P = Color3.fromRGB(18, 16, 22),
+		f = Color3.fromRGB(60, 50, 48),
+		F = Color3.fromRGB(36, 30, 30),
+		L = Color3.fromRGB(220, 228, 240),
+		l = Color3.fromRGB(150, 170, 200),
+		g = Color3.fromRGB(120, 80, 40),
+		G = Color3.fromRGB(200, 170, 60),
+	},
+	-- Outfits: Layer is an overlay from AvatarArt ("Coat", "Scarf") or nil.
+	Outfits = {
+		{ Name = "JACKET", Layer = nil },
+		{ Name = "LONG COAT", Layer = "Coat" },
+		{ Name = "WAR SCARF", Layer = "Scarf" },
+	},
+	HairColors = {
+		{ Name = "CRIMSON", Main = Color3.fromRGB(150, 30, 40), Shade = Color3.fromRGB(112, 22, 32) },
+		{ Name = "INK", Main = Color3.fromRGB(40, 40, 52), Shade = Color3.fromRGB(24, 24, 34) },
+		{ Name = "ASH", Main = Color3.fromRGB(214, 214, 224), Shade = Color3.fromRGB(150, 152, 170) },
+		{ Name = "EMBER", Main = Color3.fromRGB(236, 140, 40), Shade = Color3.fromRGB(180, 90, 24) },
+		{ Name = "TIDE", Main = Color3.fromRGB(60, 96, 180), Shade = Color3.fromRGB(38, 60, 126) },
+	},
+	OutfitColors = {
+		{ Name = "SLATE", Main = Color3.fromRGB(52, 58, 84), Shade = Color3.fromRGB(34, 38, 58) },
+		{ Name = "VOID", Main = Color3.fromRGB(30, 30, 38), Shade = Color3.fromRGB(16, 16, 22) },
+		{ Name = "BONE", Main = Color3.fromRGB(226, 220, 204), Shade = Color3.fromRGB(170, 162, 146) },
+		{ Name = "OXBLOOD", Main = Color3.fromRGB(110, 26, 36), Shade = Color3.fromRGB(74, 16, 24) },
+		{ Name = "MOSS", Main = Color3.fromRGB(58, 84, 60), Shade = Color3.fromRGB(36, 56, 40) },
+	},
+	AccentColors = {
+		{ Name = "WHITE", Main = Color3.fromRGB(232, 232, 238), Shade = Color3.fromRGB(160, 160, 172) },
+		{ Name = "CRIMSON", Main = Color3.fromRGB(200, 40, 52), Shade = Color3.fromRGB(130, 24, 34) },
+		{ Name = "GOLD", Main = Color3.fromRGB(236, 190, 60), Shade = Color3.fromRGB(170, 126, 30) },
+		{ Name = "SPIRIT", Main = Color3.fromRGB(90, 170, 255), Shade = Color3.fromRGB(44, 100, 180) },
 	},
 }
 
 -- Control hints shown at the bottom of the menus.
 Config.Hints = {
-	Race = "< > CHOOSE   ENTER/A SELECT",
-	Customize = "^ v OPTION   < > CHANGE   ENTER/A CONFIRM   BACKSPACE/B RACE",
+	Race = "< > CHOOSE    ENTER / A  SELECT",
+	RaceSelected = "ENTER / A  CONFIRM    BACKSPACE / B  BACK",
+	Customize = "^ v OPTION    < > CHANGE    CLICK AVATAR  SLASH    BACKSPACE / B  RACE",
 }
 
 return Config
 ]]></string>
       </Properties>
     </Item>
-    <Item class="ModuleScript" referent="3">
+    <Item class="ModuleScript" referent="5">
       <Properties>
         <string name="Name">Customize</string>
-        <string name="Source"><![CDATA[-- Hollow Pixel: character customization for the chosen race.
--- Options come from Config.Races[n].Options and are palette swaps on the
--- race's pixel sprite (plus an aura colour). The race stays visible in the
--- preview and the header. "CHANGE RACE" goes back to race select.
+        <string name="Source"><![CDATA[-- Hollow Pixel: avatar customization.
+-- One universal avatar for every race (Avatar.luau). The race does not
+-- change the body: it only themes this screen (environment, light, colour,
+-- emblem and label). The avatar stays on screen the whole time, idling,
+-- and slashes on its own every few seconds or when clicked.
 -- Controls: Up/Down (W/S, D-pad) pick a row, Left/Right (A/D) change it,
 -- Enter/Space/gamepad A confirm, Backspace/gamepad B change race; or click.
+-- Nothing here is saved; see docs/intro.md.
 
 local Config = require(script.Parent:WaitForChild("Config"))
 local Pixel = require(script.Parent:WaitForChild("Pixel"))
 local Stage = require(script.Parent:WaitForChild("Stage"))
 local RaceSelect = require(script.Parent:WaitForChild("RaceSelect"))
+local Avatar = require(script.Parent:WaitForChild("Avatar"))
+local AvatarArt = require(script.Parent:WaitForChild("AvatarArt"))
 
 local P = Config.Palette
-local T = Config.Timing
+local A = Config.Avatar
 
 local Customize = {}
 
 export type Result = {
 	action: "confirm" | "back",
 	race: string?,
-	choices: { [string]: number }?, -- option name -> choice index (1-based)
-	colors: { [string]: Color3 }?, -- sprite key / "aura" -> colour
+	look: Avatar.Look?,
 }
 
-function Customize.run(stage: any, raceIndex: number): Result
+type Option = {
+	name: string,
+	field: string, -- key in Avatar.Look
+	count: number,
+	label: (number) -> string,
+	swatch: ((number) -> Color3)?,
+}
+
+local OPTIONS: { Option } = {
+	{
+		name = "HAIR",
+		field = "hair",
+		count = #AvatarArt.Hair,
+		label = function(i)
+			return AvatarArt.Hair[i].Name
+		end,
+	},
+	{
+		name = "HAIR COLOR",
+		field = "hairColor",
+		count = #A.HairColors,
+		label = function(i)
+			return A.HairColors[i].Name
+		end,
+		swatch = function(i)
+			return A.HairColors[i].Main
+		end,
+	},
+	{
+		name = "OUTFIT",
+		field = "outfit",
+		count = #A.Outfits,
+		label = function(i)
+			return A.Outfits[i].Name
+		end,
+	},
+	{
+		name = "CLOTH COLOR",
+		field = "outfitColor",
+		count = #A.OutfitColors,
+		label = function(i)
+			return A.OutfitColors[i].Name
+		end,
+		swatch = function(i)
+			return A.OutfitColors[i].Main
+		end,
+	},
+	{
+		name = "ACCENT",
+		field = "accent",
+		count = #A.AccentColors,
+		label = function(i)
+			return A.AccentColors[i].Name
+		end,
+		swatch = function(i)
+			return A.AccentColors[i].Main
+		end,
+	},
+}
+
+function Customize.run(stage: any, raceIndex: number, startLook: Avatar.Look?): Result
 	stage:setCinematic(false)
 	local race = Config.Races[raceIndex]
-	-- Illustrated races can't have per-part palette swaps (they are painted
-	-- images), so only the aura option applies to them for now.
-	local options = race.Options
-	if Stage.hasImage(race.Sprite) then
-		local auraOnly = {}
-		for _, option in race.Options do
-			if option.Key == "aura" then
-				table.insert(auraOnly, option)
-			end
-		end
-		options = auraOnly
-	end
+	local accent: Color3 = race.Accent
+	local look: Avatar.Look = table.clone(startLook or Avatar.defaultLook())
+
 	local scene = stage:newScene(P.Black)
-	Stage.gradient(scene, P.Black, Color3.fromRGB(24, 22, 30))
 
-	local picks: { number } = {}
-	for i = 1, #options do
-		picks[i] = 1
-	end
-
-	local function currentColors(): { [string]: Color3 }
-		local out: { [string]: Color3 } = {}
-		for i, option in options do
-			out[option.Key] = option.Choices[picks[i]]
-		end
-		return out
-	end
-
-	local function auraColor(): Color3
-		return currentColors().aura or race.Accent
-	end
+	---------------------------------------------------------------- theme
+	-- The race's environment behind everything, veiled, lit from below.
+	RaceSelect.backdrop(scene, race.Backdrop, 1)
+	local veil = Instance.new("Frame")
+	veil.Size = UDim2.fromScale(1, 1)
+	veil.BackgroundColor3 = Color3.new(0, 0, 0)
+	veil.BackgroundTransparency = 0.4
+	veil.BorderSizePixel = 0
+	veil.ZIndex = 2
+	veil.Parent = scene
+	local under = Instance.new("Frame")
+	under.Size = UDim2.fromScale(1, 1)
+	under.BackgroundColor3 = accent
+	under.BackgroundTransparency = 0.6
+	under.BorderSizePixel = 0
+	under.ZIndex = 2
+	under.Parent = scene
+	local underGradient = Instance.new("UIGradient")
+	underGradient.Rotation = 90
+	underGradient.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.65, 1),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	underGradient.Parent = under
 
 	---------------------------------------------------------------- preview
-	local previewGlow = Instance.new("Frame")
-	previewGlow.AnchorPoint = Vector2.new(0.5, 0.5)
-	previewGlow.Position = UDim2.fromScale(0.72, 0.5)
-	previewGlow.Size = UDim2.fromScale(0.5, 0.86)
-	previewGlow.BackgroundColor3 = auraColor()
-	previewGlow.BackgroundTransparency = 0.35
-	previewGlow.BorderSizePixel = 0
-	previewGlow.ZIndex = 2
-	previewGlow.Parent = scene
-	local glowShape = Instance.new("UIGradient")
-	glowShape.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1),
-		NumberSequenceKeypoint.new(0.5, 0),
-		NumberSequenceKeypoint.new(1, 1),
-	})
-	glowShape.Parent = previewGlow
+	-- Right side: the avatar on a lit pedestal, with the race's emblem
+	-- faint behind it (a theme mark, not a character).
+	local stageCenter = 0.7
+	local ghostEmblem = RaceSelect.emblem(race, scene, UDim2.fromScale(stageCenter, 0.42), 0.6, 3)
+	if ghostEmblem:IsA("ImageLabel") then
+		ghostEmblem.ImageTransparency = 0.86
+	else
+		ghostEmblem.BackgroundTransparency = 0.86
+	end
 
-	local preview, previewStroke = Stage.panel(scene, UDim2.fromScale(0.5, 0.1), UDim2.fromScale(0.44, 0.74), 3)
-	preview.ClipsDescendants = true
-	previewStroke.Color = race.Accent
-	previewStroke.Thickness = 4
-	RaceSelect.backdrop(preview, race.Backdrop, 3)
+	local pedestal = Instance.new("Frame")
+	pedestal.AnchorPoint = Vector2.new(0.5, 0.5)
+	pedestal.Position = UDim2.fromScale(stageCenter, 0.82)
+	pedestal.Size = UDim2.fromScale(0.26, 0.06)
+	pedestal.BackgroundColor3 = accent
+	pedestal.BackgroundTransparency = 0.55
+	pedestal.BorderSizePixel = 0
+	pedestal.ZIndex = 4
+	pedestal.Parent = scene
+	local pedestalCorner = Instance.new("UICorner")
+	pedestalCorner.CornerRadius = UDim.new(0.5, 0)
+	pedestalCorner.Parent = pedestal
+	local pedestalStroke = Instance.new("UIStroke")
+	pedestalStroke.Color = accent
+	pedestalStroke.Thickness = 2
+	pedestalStroke.Parent = pedestal
 
-	local raceBanner = Stage.label(preview, race.Name, UDim2.fromScale(0.05, 0.04), UDim2.fromScale(0.6, 0.06), race.Accent, 6)
+	local raceLabel = Stage.label(scene, race.Name, UDim2.fromScale(stageCenter, 0.9), UDim2.fromScale(0.3, 0.032), accent, 6)
+	raceLabel.AnchorPoint = Vector2.new(0.5, 0.5)
+	raceLabel.TextXAlignment = Enum.TextXAlignment.Center
 	local raceStroke = Instance.new("UIStroke")
 	raceStroke.Thickness = 2
-	raceStroke.Color = Color3.new(0, 0, 0)
-	raceStroke.Parent = raceBanner
+	raceStroke.Parent = raceLabel
+	local raceTag = Stage.label(scene, race.Tagline, UDim2.fromScale(stageCenter, 0.94), UDim2.fromScale(0.34, 0.016), P.Bone, 6)
+	raceTag.AnchorPoint = Vector2.new(0.5, 0.5)
+	raceTag.TextXAlignment = Enum.TextXAlignment.Center
 
-	local previewSprite: GuiObject? = nil
-	local function rebuildPreview()
-		if previewSprite then
-			previewSprite:Destroy()
+	local avatar: Avatar.Controller? = nil
+	local avatarHeight = 0.6
+	local avatarPos = UDim2.fromScale(stageCenter, 0.83)
+	local function rebuildAvatar()
+		if avatar then
+			avatar:destroy()
 		end
-		local s = RaceSelect.characterSprite(race, currentColors())
-		s.Parent = preview
-		Stage.place(s, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 0.94), UDim2.fromScale(0.7, 0.7), 5)
-		previewSprite = s
-		Pixel.tween(previewGlow, T.MenuTween, { BackgroundColor3 = auraColor() })
+		local a = Avatar.new(look)
+		a.root.Parent = scene
+		Stage.place(a.root, Vector2.new(0.5, 1), avatarPos, UDim2.fromScale(1, avatarHeight), 5)
+		avatar = a
 	end
-	rebuildPreview()
+	rebuildAvatar()
 
-	-- Aura particles that always use the current aura colour.
+	local function slash()
+		local a = avatar
+		if not a then
+			return
+		end
+		a:slash()
+		task.delay(A.Slash[1].Time, function()
+			if stage:alive(scene) then
+				stage:playSound(Config.Sounds.Clang, 0.4)
+				stage:slashFx(scene, "FxSlash", Vector2.new(stageCenter + 0.12, 0.5), 0.28, accent)
+			end
+		end)
+	end
+
+	-- Click / tap the avatar to see the slash.
+	local avatarHit = Instance.new("TextButton")
+	avatarHit.Text = ""
+	avatarHit.BackgroundTransparency = 1
+	avatarHit.AnchorPoint = Vector2.new(0.5, 1)
+	avatarHit.Position = avatarPos
+	avatarHit.Size = UDim2.fromScale(0.3, avatarHeight)
+	avatarHit.ZIndex = 12
+	avatarHit.Parent = scene
+	avatarHit.Activated:Connect(slash)
+
+	-- Aura motes in the race colour rising around the avatar.
 	task.spawn(function()
 		local rng = Random.new()
-		while stage:alive(preview) do
+		while stage:alive(scene) do
 			local size = rng:NextInteger(1, 2) * 4
 			local p = Instance.new("Frame")
 			p.BorderSizePixel = 0
-			p.BackgroundColor3 = auraColor()
+			p.BackgroundColor3 = accent
 			p.Size = UDim2.fromOffset(size, size)
-			p.Position = UDim2.fromScale(rng:NextNumber(0.3, 0.7), 0.95)
+			p.Position = UDim2.fromScale(stageCenter + rng:NextNumber(-0.13, 0.13), 0.84)
 			p.ZIndex = 4
-			p.Parent = preview
-			local life = rng:NextNumber(1, 1.8)
+			p.Parent = scene
+			local life = rng:NextNumber(1.2, 2.2)
 			Pixel.tween(p, life, {
-				Position = UDim2.fromScale(p.Position.X.Scale + rng:NextNumber(-0.05, 0.05), rng:NextNumber(0.2, 0.5)),
+				Position = UDim2.fromScale(p.Position.X.Scale + rng:NextNumber(-0.03, 0.03), rng:NextNumber(0.25, 0.55)),
 				BackgroundTransparency = 1,
 			}, Enum.EasingStyle.Linear)
 			task.delay(life, function()
 				p:Destroy()
 			end)
-			task.wait(0.06)
+			task.wait(0.08)
 		end
 	end)
 
+	-- Slash on its own every so often so the animation is always visible.
+	if A.PreviewSlashEvery > 0 then
+		task.spawn(function()
+			while stage:alive(scene) do
+				task.wait(A.PreviewSlashEvery)
+				if stage:alive(scene) then
+					slash()
+				end
+			end
+		end)
+	end
+
 	---------------------------------------------------------------- options
-	local menu = Stage.panel(scene, UDim2.fromScale(0.05, 0.1), UDim2.fromScale(0.4, 0.74), 3)
-	Stage.label(menu, "CUSTOMIZE", UDim2.fromScale(0.06, 0.04), UDim2.fromScale(0.6, 0.06), P.White, 5)
-	local badge = Stage.label(menu, "RACE: " .. race.Name, UDim2.fromScale(0.06, 0.12), UDim2.fromScale(0.88, 0.04), race.Accent, 5)
+	local menu, menuStroke = Stage.panel(scene, UDim2.fromScale(0.05, 0.1), UDim2.fromScale(0.4, 0.78), 6)
+	menu.BackgroundTransparency = 0.2
+	menuStroke.Color = Color3.fromRGB(90, 90, 102)
+	local heading = Stage.label(menu, "YOUR AVATAR", UDim2.fromScale(0.06, 0.04), UDim2.fromScale(0.7, 0.05), P.White, 7)
+	local headingStroke = Instance.new("UIStroke")
+	headingStroke.Thickness = 2
+	headingStroke.Parent = heading
+
+	local badgeEmblem = RaceSelect.emblem(race, menu, UDim2.fromScale(0.1, 0.135), 0.065, 7)
+	badgeEmblem.ZIndex = 7
+	local badge = Stage.label(menu, "RACE: " .. race.Name, UDim2.fromScale(0.17, 0.12), UDim2.fromScale(0.75, 0.032), accent, 7)
 	badge.TextXAlignment = Enum.TextXAlignment.Left
+
+	local divider = Instance.new("Frame")
+	divider.Position = UDim2.fromScale(0.06, 0.185)
+	divider.Size = UDim2.new(0.88, 0, 0, 2)
+	divider.BackgroundColor3 = accent
+	divider.BackgroundTransparency = 0.4
+	divider.BorderSizePixel = 0
+	divider.ZIndex = 7
+	divider.Parent = menu
 
 	type Row = {
 		frame: Frame,
 		stroke: UIStroke,
+		value: TextLabel?,
 		swatch: Frame?,
 		count: TextLabel?,
+		hit: TextButton,
 	}
 	local rows: { Row } = {}
-	local rowHeight = 0.09
-	local top = 0.2
+	local rowHeight = 0.095
+	local top = 0.215
 
 	local focusedRow = 1
 	local done: Result? = nil
 
 	local function refreshRow(i: number)
 		local row = rows[i]
-		local option = options[i]
-		if row and option and row.swatch and row.count then
-			row.swatch.BackgroundColor3 = option.Choices[picks[i]]
-			row.count.Text = string.format("%d/%d", picks[i], #option.Choices)
+		local option = OPTIONS[i]
+		if not row or not option then
+			return
+		end
+		local index = (look :: any)[option.field] :: number
+		if row.value then
+			row.value.Text = option.label(index)
+		end
+		if row.swatch then
+			row.swatch.BackgroundColor3 = if option.swatch then option.swatch(index) else P.Black
+		end
+		if row.count then
+			row.count.Text = string.format("%d/%d", index, option.count)
 		end
 	end
 
+	local backIndex = #OPTIONS + 1
+	local confirmIndex = #OPTIONS + 2
+
 	local function setFocus(i: number)
-		focusedRow = math.clamp(i, 1, #options + 2)
+		focusedRow = math.clamp(i, 1, confirmIndex)
 		for r, row in rows do
 			local on = r == focusedRow
-			row.stroke.Color = on and race.Accent or Color3.fromRGB(70, 70, 80)
-			row.stroke.Thickness = on and 3 or 1
-			row.frame.BackgroundTransparency = on and 0 or 0.4
+			row.stroke.Color = if on then accent else Color3.fromRGB(60, 60, 70)
+			row.stroke.Thickness = if on then 3 else 1
+			row.frame.BackgroundTransparency = if on then 0 else 0.35
 		end
 	end
 
 	local function change(i: number, delta: number)
-		local option = options[i]
-		if not option then
+		local option = OPTIONS[i]
+		if not option or done then
 			return
 		end
-		local n = #option.Choices
-		picks[i] = ((picks[i] - 1 + delta) % n) + 1
+		local current = (look :: any)[option.field] :: number
+		;(look :: any)[option.field] = ((current - 1 + delta) % option.count) + 1
 		stage:playSound(Config.Sounds.UiMove, 0.4)
 		refreshRow(i)
-		rebuildPreview()
+		rebuildAvatar()
 	end
 
 	local function confirm()
 		if done then
 			return
 		end
-		local choices: { [string]: number } = {}
-		for i, option in options do
-			choices[option.Name] = picks[i]
-		end
 		stage:playSound(Config.Sounds.UiSelect, 0.7)
-		stage:flash(auraColor(), 0.05, 0.05, 0.4)
-		done = { action = "confirm", race = race.Id, choices = choices, colors = currentColors() }
+		stage:flash(accent, 0.05, 0.05, 0.4)
+		done = { action = "confirm", race = race.Id, look = table.clone(look) }
 	end
 
 	local function back()
@@ -1155,41 +2160,52 @@ function Customize.run(stage: any, raceIndex: number): Result
 			return
 		end
 		stage:playSound(Config.Sounds.UiMove, 0.4)
-		done = { action = "back" }
+		-- Keep the look so returning from race select does not reset it.
+		done = { action = "back", look = table.clone(look) }
 	end
 
 	local function makeRow(i: number, y: number): Row
-		local frame, stroke = Stage.panel(menu, UDim2.fromScale(0.05, y), UDim2.fromScale(0.9, rowHeight - 0.015), 4)
-		frame.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+		local frame, stroke = Stage.panel(menu, UDim2.fromScale(0.05, y), UDim2.fromScale(0.9, rowHeight - 0.014), 8)
+		frame.BackgroundColor3 = Color3.fromRGB(16, 16, 22)
 		local hit = Instance.new("TextButton")
 		hit.Text = ""
 		hit.BackgroundTransparency = 1
 		hit.Size = UDim2.fromScale(1, 1)
-		hit.ZIndex = 5
+		hit.ZIndex = 9
 		hit.Parent = frame
 		hit.MouseEnter:Connect(function()
 			setFocus(i)
 		end)
-		return { frame = frame, stroke = stroke, hit = hit } :: any
+		return { frame = frame, stroke = stroke, hit = hit }
 	end
 
-	for i, option in options do
+	for i, option in OPTIONS do
 		local row = makeRow(i, top + (i - 1) * rowHeight)
-		Stage.label(row.frame, option.Name, UDim2.fromScale(0.05, 0.3), UDim2.fromScale(0.36, 0.4), P.White, 6)
+		Stage.label(row.frame, option.name, UDim2.fromScale(0.04, 0.32), UDim2.fromScale(0.3, 0.36), P.White, 10)
 
-		local left = Stage.button(row.frame, "<", UDim2.fromScale(0.44, 0.15), UDim2.fromScale(0.1, 0.7), 7)
-		local swatch = Instance.new("Frame")
-		swatch.BorderSizePixel = 0
-		swatch.Position = UDim2.fromScale(0.57, 0.2)
-		swatch.Size = UDim2.fromScale(0.12, 0.6)
-		swatch.ZIndex = 6
-		swatch.Parent = row.frame
-		local swatchStroke = Instance.new("UIStroke")
-		swatchStroke.Color = P.White
-		swatchStroke.Thickness = 1
-		swatchStroke.Parent = swatch
-		local right = Stage.button(row.frame, ">", UDim2.fromScale(0.72, 0.15), UDim2.fromScale(0.1, 0.7), 7)
-		local count = Stage.label(row.frame, "", UDim2.fromScale(0.84, 0.32), UDim2.fromScale(0.14, 0.36), P.Bone, 6)
+		local left = Stage.button(row.frame, "<", UDim2.fromScale(0.35, 0.15), UDim2.fromScale(0.08, 0.7), 11)
+		local valueX = 0.45
+		if option.swatch then
+			local swatch = Instance.new("Frame")
+			swatch.BorderSizePixel = 0
+			swatch.AnchorPoint = Vector2.new(0, 0.5)
+			swatch.Position = UDim2.fromScale(0.45, 0.5)
+			swatch.Size = UDim2.fromScale(0.06, 0.5)
+			swatch.ZIndex = 10
+			swatch.Parent = row.frame
+			local swatchStroke = Instance.new("UIStroke")
+			swatchStroke.Color = P.White
+			swatchStroke.Thickness = 1
+			swatchStroke.Parent = swatch
+			row.swatch = swatch
+			valueX = 0.53
+		end
+		local value = Stage.label(row.frame, "", UDim2.fromScale(valueX, 0.34), UDim2.fromScale(0.8 - valueX, 0.32), accent:Lerp(P.White, 0.5), 10)
+		value.TextXAlignment = Enum.TextXAlignment.Left
+		row.value = value
+		local right = Stage.button(row.frame, ">", UDim2.fromScale(0.81, 0.15), UDim2.fromScale(0.08, 0.7), 11)
+		local count = Stage.label(row.frame, "", UDim2.fromScale(0.9, 0.36), UDim2.fromScale(0.09, 0.28), Color3.fromRGB(150, 150, 160), 10)
+		row.count = count
 
 		left.Activated:Connect(function()
 			setFocus(i)
@@ -1205,32 +2221,27 @@ function Customize.run(stage: any, raceIndex: number): Result
 		right.MouseEnter:Connect(function()
 			setFocus(i)
 		end)
-
-		row.swatch = swatch
-		row.count = count
 		rows[i] = row
 		refreshRow(i)
 	end
 
 	-- Two action rows under the options.
-	local actionsTop = top + #options * rowHeight + 0.04
-	local backIndex = #options + 1
-	local confirmIndex = #options + 2
+	local actionsTop = top + #OPTIONS * rowHeight + 0.03
 
 	local backRow = makeRow(backIndex, actionsTop)
-	local backLabel = Stage.label(backRow.frame, "< CHANGE RACE", UDim2.fromScale(0.05, 0.3), UDim2.fromScale(0.9, 0.4), P.Bone, 6)
+	local backLabel = Stage.label(backRow.frame, "< CHANGE RACE", UDim2.fromScale(0.05, 0.32), UDim2.fromScale(0.9, 0.36), P.Bone, 10)
 	backLabel.TextXAlignment = Enum.TextXAlignment.Center
-	;(backRow :: any).hit.Activated:Connect(back)
+	backRow.hit.Activated:Connect(back)
 	rows[backIndex] = backRow
 
 	local confirmRow = makeRow(confirmIndex, actionsTop + rowHeight)
-	local confirmLabel = Stage.label(confirmRow.frame, "CONFIRM", UDim2.fromScale(0.05, 0.3), UDim2.fromScale(0.9, 0.4), race.Accent, 6)
+	local confirmLabel = Stage.label(confirmRow.frame, "CONFIRM AVATAR", UDim2.fromScale(0.05, 0.3), UDim2.fromScale(0.9, 0.4), accent, 10)
 	confirmLabel.TextXAlignment = Enum.TextXAlignment.Center
-	;(confirmRow :: any).hit.Activated:Connect(confirm)
+	confirmRow.hit.Activated:Connect(confirm)
 	rows[confirmIndex] = confirmRow
 
-	local hint = Stage.label(scene, Config.Hints.Customize, UDim2.fromScale(0.5, 0.9), UDim2.fromScale(0.9, 0.025), P.Bone, 10)
-	hint.AnchorPoint = Vector2.new(0.5, 0)
+	local hint = Stage.label(scene, Config.Hints.Customize, UDim2.fromScale(0.5, 0.965), UDim2.fromScale(0.86, 0.018), P.Bone, 10)
+	hint.AnchorPoint = Vector2.new(0.5, 0.5)
 	hint.TextXAlignment = Enum.TextXAlignment.Center
 
 	stage:onAction(function(action)
@@ -1268,7 +2279,7 @@ return Customize
 ]]></string>
       </Properties>
     </Item>
-    <Item class="ModuleScript" referent="4">
+    <Item class="ModuleScript" referent="6">
       <Properties>
         <string name="Name">Pixel</string>
         <string name="Source"><![CDATA[--!strict
@@ -1534,14 +2545,19 @@ return Pixel
 ]]></string>
       </Properties>
     </Item>
-    <Item class="ModuleScript" referent="5">
+    <Item class="ModuleScript" referent="7">
       <Properties>
         <string name="Name">RaceSelect</string>
-        <string name="Source"><![CDATA[-- Hollow Pixel: race selection (Shinigami, Hollow, Quincy).
--- Three illustrated cards. The focused card's background lights up in the
--- race's accent colour; selecting it flashes and hands the race back.
--- Controls: mouse hover/click, tap (tap again to choose), arrow keys / A D /
--- D-pad to move, Enter / Space / gamepad A to choose.
+        <string name="Source"><![CDATA[-- Hollow Pixel: race selection (Shinigami, Hollow, Arrancar).
+-- No characters or portraits: each race is an original illustrated emblem
+-- with its own light, fog, particles and environment. The whole screen
+-- takes on the focused race's environment and colour.
+--
+-- Two steps so the choice is never accidental:
+--   1. Focus a card (hover, arrows / A D / D-pad) and SELECT it (click,
+--      tap, Enter / Space / gamepad A). The card is marked SELECTED.
+--   2. CONFIRM (button, Enter / A, or click the selected card again), or
+--      BACK (button, Backspace / gamepad B) to undo the selection.
 
 local Config = require(script.Parent:WaitForChild("Config"))
 local Pixel = require(script.Parent:WaitForChild("Pixel"))
@@ -1630,166 +2646,421 @@ function RaceSelect.backdrop(parent: GuiObject, kind: string, z: number): Frame
 	return bg
 end
 
--- The race's character sprite with its colours applied.
-function RaceSelect.characterSprite(race: any, overrides: { [string]: Color3 }?): GuiObject
-	local colors = Pixel.colorsWith(race.Colors, overrides)
-	return Stage.character(race.Sprite, { colors = colors, face = "right" })
+local GREY = Color3.fromRGB(120, 120, 132)
+
+-- Concentric soft discs: a pixel-friendly radial glow.
+local function radialGlow(parent: Instance, color: Color3, pos: UDim2, size: number, z: number): { Frame }
+	local discs = {}
+	for i, t in { 0.82, 0.7, 0.55 } do
+		local d = Instance.new("Frame")
+		d.AnchorPoint = Vector2.new(0.5, 0.5)
+		d.Position = pos
+		local s = size * (1 - (i - 1) * 0.25)
+		d.Size = UDim2.fromScale(s, s)
+		d.BackgroundColor3 = color
+		d.BackgroundTransparency = t
+		d.BorderSizePixel = 0
+		d.ZIndex = z
+		d.Parent = parent
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0.5, 0)
+		corner.Parent = d
+		local aspect = Instance.new("UIAspectRatioConstraint")
+		aspect.AspectRatio = 1
+		aspect.Parent = d
+		discs[i] = d
+	end
+	return discs
 end
 
--- Shows the race cards and yields until the player picks one.
+-- A race emblem image (or a plain disc when no image is set).
+function RaceSelect.emblem(race: any, parent: Instance, pos: UDim2, height: number, z: number): GuiObject
+	local id = Config.Images[race.Emblem]
+	local e: GuiObject
+	if id and id ~= "" then
+		local img = Instance.new("ImageLabel")
+		img.BackgroundTransparency = 1
+		img.Image = id
+		img.ScaleType = Enum.ScaleType.Fit
+		img.ResampleMode = Enum.ResamplerMode.Pixelated
+		e = img
+	else
+		local f = Instance.new("Frame")
+		f.BackgroundColor3 = race.Accent
+		f.BorderSizePixel = 0
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0.5, 0)
+		corner.Parent = f
+		e = f
+	end
+	e.Name = "Emblem"
+	e.AnchorPoint = Vector2.new(0.5, 0.5)
+	e.Position = pos
+	e.Size = UDim2.fromScale(1, height)
+	e.ZIndex = z
+	local aspect = Instance.new("UIAspectRatioConstraint")
+	aspect.AspectRatio = 1
+	aspect.Parent = e
+	e.Parent = parent
+	return e
+end
+
+local function tintEmblem(e: GuiObject, color: Color3, transparency: number)
+	if e:IsA("ImageLabel") then
+		Pixel.tween(e, T.MenuTween, { ImageColor3 = color, ImageTransparency = transparency })
+	else
+		Pixel.tween(e, T.MenuTween, { BackgroundTransparency = transparency })
+	end
+end
+
+-- Drifting fog band.
+local function fog(parent: Instance, y: number, z: number, speed: number)
+	local band = Instance.new("Frame")
+	band.AnchorPoint = Vector2.new(0, 0.5)
+	band.Position = UDim2.fromScale(-0.5, y)
+	band.Size = UDim2.fromScale(2, 0.22)
+	band.BackgroundColor3 = Color3.fromRGB(200, 205, 220)
+	band.BackgroundTransparency = 0.88
+	band.BorderSizePixel = 0
+	band.ZIndex = z
+	band.Parent = parent
+	local g = Instance.new("UIGradient")
+	g.Rotation = 90
+	g.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.5, 0),
+		NumberSequenceKeypoint.new(1, 1),
+	})
+	g.Parent = band
+	Pixel.tween(band, speed, { Position = UDim2.fromScale(0, y) }, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+	return band
+end
+
+-- Shows the race cards and yields until the player confirms one.
 -- Returns the index into Config.Races.
 function RaceSelect.run(stage: any, startIndex: number?): number
 	stage:setCinematic(false)
 	local scene = stage:newScene(P.Black)
 	local races = Config.Races
+	local count = #races
 
-	-- Whole-screen tint that follows the focused race.
-	local tint = Instance.new("Frame")
-	tint.Size = UDim2.fromScale(1, 1)
-	tint.BorderSizePixel = 0
-	tint.BackgroundTransparency = 0.85
-	tint.ZIndex = 1
-	tint.Parent = scene
-	local tintGradient = Stage.gradient(tint, P.Black, P.Black)
-	tintGradient.Transparency = NumberSequence.new({
-		NumberSequenceKeypoint.new(0, 1),
+	-- Each race's environment fills the screen; the focused one shows.
+	local worlds: { CanvasGroup } = {}
+	for i, race in races do
+		local world = Instance.new("CanvasGroup")
+		world.Size = UDim2.fromScale(1, 1)
+		world.BackgroundTransparency = 1
+		world.GroupTransparency = 1
+		world.ZIndex = 1
+		world.Parent = scene
+		RaceSelect.backdrop(world, race.Backdrop, 1)
+		worlds[i] = world
+	end
+	local veil = Instance.new("Frame")
+	veil.Size = UDim2.fromScale(1, 1)
+	veil.BackgroundColor3 = Color3.new(0, 0, 0)
+	veil.BackgroundTransparency = 0.45
+	veil.BorderSizePixel = 0
+	veil.ZIndex = 2
+	veil.Parent = scene
+	local veilGradient = Instance.new("UIGradient")
+	veilGradient.Rotation = 90
+	veilGradient.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.2),
+		NumberSequenceKeypoint.new(0.5, 0.6),
 		NumberSequenceKeypoint.new(1, 0),
 	})
+	veilGradient.Parent = veil
+	fog(scene, 0.72, 2, 14)
+	fog(scene, 0.86, 2, 10)
 
-	local heading = Stage.label(scene, "CHOOSE YOUR RACE", UDim2.fromScale(0.5, 0.08), UDim2.fromScale(0.6, 0.05), P.White, 10)
-	heading.AnchorPoint = Vector2.new(0.5, 0)
+	-- Light from below in the focused race's colour.
+	local underlight = Instance.new("Frame")
+	underlight.Size = UDim2.fromScale(1, 1)
+	underlight.BackgroundColor3 = races[1].Accent
+	underlight.BackgroundTransparency = 0.7
+	underlight.BorderSizePixel = 0
+	underlight.ZIndex = 2
+	underlight.Parent = scene
+	local underGradient = Instance.new("UIGradient")
+	underGradient.Rotation = 90
+	underGradient.Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 1),
+		NumberSequenceKeypoint.new(0.6, 1),
+		NumberSequenceKeypoint.new(1, 0),
+	})
+	underGradient.Parent = underlight
+
+	-- Heading with hairlines.
+	local heading = Stage.label(scene, "CHOOSE YOUR RACE", UDim2.fromScale(0.5, 0.075), UDim2.fromScale(0.42, 0.04), P.White, 10)
+	heading.AnchorPoint = Vector2.new(0.5, 0.5)
 	heading.TextXAlignment = Enum.TextXAlignment.Center
+	local headingStroke = Instance.new("UIStroke")
+	headingStroke.Thickness = 2
+	headingStroke.Parent = heading
+	local sub = Stage.label(scene, "YOUR AVATAR STAYS THE SAME. YOUR RACE SHAPES YOUR POWER.", UDim2.fromScale(0.5, 0.125), UDim2.fromScale(0.6, 0.018), P.Bone, 10)
+	sub.AnchorPoint = Vector2.new(0.5, 0.5)
+	sub.TextXAlignment = Enum.TextXAlignment.Center
+	for _, side in { -1, 1 } do
+		local line = Instance.new("Frame")
+		line.AnchorPoint = Vector2.new(if side < 0 then 1 else 0, 0.5)
+		line.Position = UDim2.fromScale(0.5 + side * 0.23, 0.075)
+		line.Size = UDim2.new(0.16, 0, 0, 2)
+		line.BackgroundColor3 = P.Bone
+		line.BackgroundTransparency = 0.4
+		line.BorderSizePixel = 0
+		line.ZIndex = 10
+		line.Parent = scene
+	end
 
-	local hint = Stage.label(scene, Config.Hints.Race, UDim2.fromScale(0.5, 0.92), UDim2.fromScale(0.7, 0.025), P.Bone, 10)
-	hint.AnchorPoint = Vector2.new(0.5, 0)
+	local hint = Stage.label(scene, Config.Hints.Race, UDim2.fromScale(0.5, 0.955), UDim2.fromScale(0.6, 0.02), P.Bone, 10)
+	hint.AnchorPoint = Vector2.new(0.5, 0.5)
 	hint.TextXAlignment = Enum.TextXAlignment.Center
 
 	type Card = {
 		root: Frame,
-		glow: Frame,
-		dim: Frame,
 		stroke: UIStroke,
-		sprite: GuiObject,
-		button: TextButton,
+		dim: Frame,
+		emblem: GuiObject,
+		discs: { Frame },
+		tag: TextLabel,
+		brackets: { Frame },
 		basePos: UDim2,
 	}
 	local cards: { Card } = {}
-	local count = #races
-	local width = 0.26
+	local width = 0.25
 	local gap = (1 - width * count) / (count + 1)
 
 	for i, race in races do
 		local x = gap + (i - 1) * (width + gap)
 		local basePos = UDim2.fromScale(x, 0.18)
-
-		-- Light that blooms behind the card when it is focused.
-		local glow = Instance.new("Frame")
-		glow.AnchorPoint = Vector2.new(0.5, 0.5)
-		glow.Position = UDim2.fromScale(x + width / 2, 0.5)
-		glow.Size = UDim2.fromScale(width + 0.08, 0.78)
-		glow.BackgroundColor3 = race.Accent
-		glow.BackgroundTransparency = 1
-		glow.BorderSizePixel = 0
-		glow.ZIndex = 2
-		glow.Parent = scene
-		local glowShape = Instance.new("UIGradient")
-		glowShape.Transparency = NumberSequence.new({
-			NumberSequenceKeypoint.new(0, 1),
-			NumberSequenceKeypoint.new(0.5, 0),
-			NumberSequenceKeypoint.new(1, 1),
-		})
-		glowShape.Parent = glow
-
-		local root, stroke = Stage.panel(scene, basePos, UDim2.fromScale(width, 0.68), 3)
+		local root, stroke = Stage.panel(scene, basePos, UDim2.fromScale(width, 0.62), 4)
+		root.BackgroundTransparency = 0.35
+		root.BackgroundColor3 = Color3.fromRGB(8, 8, 14)
 		root.ClipsDescendants = true
-		stroke.Color = Color3.fromRGB(110, 110, 120)
-		RaceSelect.backdrop(root, race.Backdrop, 3)
+		stroke.Color = Color3.fromRGB(80, 80, 92)
 
-		local sprite = RaceSelect.characterSprite(race)
-		sprite.Parent = root
-		Stage.place(sprite, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 0.78), UDim2.fromScale(if sprite:IsA("ImageLabel") then 1 else 0.7, if sprite:IsA("ImageLabel") then 0.66 else 0.5), 4)
+		local discs = radialGlow(root, race.Accent, UDim2.fromScale(0.5, 0.36), 0.78, 5)
+		for _, d in discs do
+			d.Visible = false
+		end
+		local emblem = RaceSelect.emblem(race, root, UDim2.fromScale(0.5, 0.36), 0.5, 6)
 
-		local band = Instance.new("Frame")
-		band.BackgroundColor3 = P.Black
-		band.BackgroundTransparency = 0.15
-		band.BorderSizePixel = 0
-		band.Position = UDim2.fromScale(0, 0.76)
-		band.Size = UDim2.fromScale(1, 0.24)
-		band.ZIndex = 5
-		band.Parent = root
-		local name = Stage.label(band, race.Name, UDim2.fromScale(0.06, 0.14), UDim2.fromScale(0.88, 0.3), race.Accent, 6)
+		local name = Stage.label(root, race.Name, UDim2.fromScale(0.08, 0.66), UDim2.fromScale(0.84, 0.065), race.Accent, 7)
 		name.TextXAlignment = Enum.TextXAlignment.Center
-		local tag = Stage.label(band, race.Tagline, UDim2.fromScale(0.06, 0.56), UDim2.fromScale(0.88, 0.2), P.Bone, 6)
-		tag.TextXAlignment = Enum.TextXAlignment.Center
+		local nameStroke = Instance.new("UIStroke")
+		nameStroke.Thickness = 2
+		nameStroke.Parent = name
+		local tagline = Stage.label(root, race.Tagline, UDim2.fromScale(0.08, 0.755), UDim2.fromScale(0.84, 0.03), P.Bone, 7)
+		tagline.TextXAlignment = Enum.TextXAlignment.Center
+		for l, lineText in race.Lines or {} do
+			local line = Stage.label(root, "- " .. lineText .. " -", UDim2.fromScale(0.1, 0.81 + l * 0.045), UDim2.fromScale(0.8, 0.024), Color3.fromRGB(170, 170, 182), 7)
+			line.TextXAlignment = Enum.TextXAlignment.Center
+		end
 
-		-- Dims unfocused cards.
+		-- SELECTED tag and corner brackets (shown once selected).
+		local tag = Stage.label(scene, "SELECTED", UDim2.fromScale(x + width / 2, 0.152), UDim2.fromScale(width * 0.5, 0.028), P.Black, 9)
+		tag.AnchorPoint = Vector2.new(0.5, 1)
+		tag.TextXAlignment = Enum.TextXAlignment.Center
+		tag.BackgroundColor3 = race.Accent
+		tag.BackgroundTransparency = 0
+		tag.Visible = false
+		local tagPad = Instance.new("UIPadding")
+		tagPad.PaddingTop = UDim.new(0.2, 0)
+		tagPad.PaddingBottom = UDim.new(0.2, 0)
+		tagPad.Parent = tag
+
+		local brackets = {}
+		for _, corner in { Vector2.new(0, 0), Vector2.new(1, 0), Vector2.new(0, 1), Vector2.new(1, 1) } do
+			local b = Instance.new("Frame")
+			b.BackgroundTransparency = 1
+			b.AnchorPoint = corner
+			b.Position = UDim2.new(x + corner.X * width, (corner.X * 2 - 1) * 8, 0.16 + corner.Y * 0.62, (corner.Y * 2 - 1) * 8) -- around the lifted card
+			b.Size = UDim2.fromOffset(18, 18)
+			b.ZIndex = 9
+			b.Visible = false
+			b.Parent = scene
+			for _, size in { UDim2.new(1, 0, 0, 3), UDim2.new(0, 3, 1, 0) } do
+				local arm = Instance.new("Frame")
+				arm.BorderSizePixel = 0
+				arm.BackgroundColor3 = race.Accent
+				arm.AnchorPoint = corner
+				arm.Position = UDim2.fromScale(corner.X, corner.Y)
+				arm.Size = size
+				arm.ZIndex = 9
+				arm.Parent = b
+			end
+			table.insert(brackets, b)
+		end
+
 		local dim = Instance.new("Frame")
 		dim.Size = UDim2.fromScale(1, 1)
 		dim.BackgroundColor3 = Color3.new(0, 0, 0)
-		dim.BackgroundTransparency = 0.5
+		dim.BackgroundTransparency = 0.45
 		dim.BorderSizePixel = 0
-		dim.ZIndex = 7
+		dim.ZIndex = 8
 		dim.Parent = root
 
-		local button = Instance.new("TextButton")
-		button.Text = ""
-		button.BackgroundTransparency = 1
-		button.Size = UDim2.fromScale(1, 1)
-		button.ZIndex = 8
-		button.Parent = root
-
-		cards[i] = { root = root, glow = glow, dim = dim, stroke = stroke, sprite = sprite, button = button, basePos = basePos }
+		cards[i] = {
+			root = root,
+			stroke = stroke,
+			dim = dim,
+			emblem = emblem,
+			discs = discs,
+			tag = tag,
+			brackets = brackets,
+			basePos = basePos,
+		}
 	end
 
+	-- Confirm bar (shown once a card is selected).
+	local barFrame = Instance.new("Frame")
+	barFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+	barFrame.Position = UDim2.fromScale(0.5, 0.88)
+	barFrame.Size = UDim2.fromScale(0.5, 0.07)
+	barFrame.BackgroundTransparency = 1
+	barFrame.ZIndex = 10
+	barFrame.Visible = false
+	barFrame.Parent = scene
+	local backButton, backStroke = Stage.button(barFrame, "< BACK", UDim2.fromScale(0, 0), UDim2.fromScale(0.3, 1), 11)
+	backButton.TextColor3 = P.Bone
+	backStroke.Color = Color3.fromRGB(110, 110, 120)
+	local confirmButton, confirmStroke = Stage.button(barFrame, "CONFIRM", UDim2.fromScale(0.34, 0), UDim2.fromScale(0.66, 1), 11)
+	confirmStroke.Thickness = 3
+
 	local focused = 0
+	local selected: number? = nil
 	local chosen: number? = nil
+	local floatToken = 0
+
+	local function refresh()
+		for i, card in cards do
+			local race = races[i]
+			local isFocus = i == focused
+			local isSelected = i == selected
+			local lit = isFocus or isSelected
+			Pixel.tween(card.dim, T.MenuTween, { BackgroundTransparency = if lit then 1 elseif selected then 0.3 else 0.45 })
+			Pixel.tween(card.root, T.MenuTween, { Position = card.basePos + UDim2.fromScale(0, if lit then -0.02 else 0) })
+			card.stroke.Color = if lit then race.Accent else Color3.fromRGB(80, 80, 92)
+			card.stroke.Thickness = if isSelected then 4 elseif isFocus then 3 else 2
+			tintEmblem(card.emblem, if lit then Color3.new(1, 1, 1) else GREY, if lit then 0 else 0.35)
+			for _, d in card.discs do
+				d.Visible = lit
+			end
+			card.tag.Visible = isSelected
+			for _, b in card.brackets do
+				b.Visible = isSelected
+			end
+		end
+		local accent = races[if selected then selected else focused].Accent
+		heading.TextColor3 = accent
+		Pixel.tween(underlight, T.MenuTween * 2, { BackgroundColor3 = accent })
+		for i, world in worlds do
+			Pixel.tween(world, T.ScreenFade, { GroupTransparency = if i == focused then 0 else 1 })
+		end
+		barFrame.Visible = selected ~= nil
+		if selected then
+			confirmButton.Text = "CONFIRM " .. races[selected].Name .. " >"
+			confirmButton.TextColor3 = races[selected].Accent
+			confirmStroke.Color = races[selected].Accent
+			hint.Text = Config.Hints.RaceSelected
+		else
+			hint.Text = Config.Hints.Race
+		end
+	end
+
+	-- The lit emblem floats gently.
+	local function float(index: number)
+		floatToken += 1
+		local token = floatToken
+		task.spawn(function()
+			local up = false
+			local card = cards[index]
+			while token == floatToken and stage:alive(card.emblem) do
+				up = not up
+				Pixel.tween(card.emblem, 1.1, { Position = UDim2.fromScale(0.5, if up then 0.34 else 0.37) }, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+				task.wait(1.1)
+			end
+		end)
+	end
 
 	local function focus(index: number)
 		if chosen or index == focused then
 			return
 		end
+		if selected and selected ~= index then
+			selected = nil
+		end
 		focused = index
 		stage:playSound(Config.Sounds.UiMove, 0.4)
-		for i, card in cards do
-			local on = i == index
-			local race = races[i]
-			Pixel.tween(card.glow, T.MenuTween, { BackgroundTransparency = on and 0.25 or 1 })
-			Pixel.tween(card.dim, T.MenuTween, { BackgroundTransparency = on and 1 or 0.5 })
-			Pixel.tween(card.root, T.MenuTween, { Position = card.basePos + UDim2.fromScale(0, on and -0.02 or 0) })
-			card.stroke.Color = on and race.Accent or Color3.fromRGB(110, 110, 120)
-			card.stroke.Thickness = on and 4 or 2
-		end
-		local accent = races[index].Accent
-		tintGradient.Color = ColorSequence.new(P.Black, accent)
-		heading.TextColor3 = accent
+		refresh()
+		float(index)
 	end
 
-	local function choose(index: number)
+	local function select(index: number)
 		if chosen then
 			return
 		end
+		if selected == index then
+			return
+		end
+		focused = 0
 		focus(index)
+		selected = index
+		stage:playSound(Config.Sounds.UiSelect, 0.5)
+		local card = cards[index]
+		stage:shockwave(scene, Vector2.new(card.basePos.X.Scale + width / 2, 0.4), races[index].Accent, 0.05, 0.45, 0.35, 9)
+		refresh()
+	end
+
+	local function back()
+		if chosen or not selected then
+			return
+		end
+		selected = nil
+		stage:playSound(Config.Sounds.UiMove, 0.4)
+		refresh()
+	end
+
+	local function confirm()
+		if chosen or not selected then
+			return
+		end
+		local index = selected :: number
 		chosen = index
-		stage:playSound(Config.Sounds.UiSelect, 0.7)
+		stage:playSound(Config.Sounds.UiSelect, 0.8)
 		local card = cards[index]
 		stage:flash(races[index].Accent, 0.05, 0.05, 0.35)
-		Pixel.tween(card.glow, 0.15, { BackgroundTransparency = 0 })
-		stage:particles(scene, 1, races[index].Accent, 40, 9, Rect.new(card.basePos.X.Scale, 0.2, card.basePos.X.Scale + width, 0.86))
+		Pixel.tween(card.emblem, 0.4, { Size = UDim2.fromScale(1, 0.62) }, Enum.EasingStyle.Back)
+		stage:particles(scene, 1, races[index].Accent, 40, 9, Rect.new(card.basePos.X.Scale, 0.2, card.basePos.X.Scale + width, 0.8))
+		barFrame.Visible = false
 	end
 
 	for i, card in cards do
-		card.button.MouseEnter:Connect(function()
-			focus(i)
-		end)
-		card.button.Activated:Connect(function(input)
-			-- Touch: first tap focuses, second chooses. Mouse hover already focused.
-			if focused == i or input.UserInputType ~= Enum.UserInputType.Touch then
-				choose(i)
-			else
+		local hit = Instance.new("TextButton")
+		hit.Text = ""
+		hit.BackgroundTransparency = 1
+		hit.Size = UDim2.fromScale(1, 1)
+		hit.ZIndex = 12
+		hit.Parent = card.root
+		hit.MouseEnter:Connect(function()
+			if not selected then
 				focus(i)
 			end
 		end)
+		hit.Activated:Connect(function(input)
+			-- Touch: the first tap only focuses.
+			if input.UserInputType == Enum.UserInputType.Touch and focused ~= i then
+				focus(i)
+			elseif selected == i then
+				confirm()
+			else
+				select(i)
+			end
+		end)
 	end
+	backButton.Activated:Connect(back)
+	confirmButton.Activated:Connect(confirm)
 
 	stage:onAction(function(action)
 		if action == "left" then
@@ -1797,7 +3068,13 @@ function RaceSelect.run(stage: any, startIndex: number?): number
 		elseif action == "right" then
 			focus(if focused >= count then 1 else focused + 1)
 		elseif action == "confirm" then
-			choose(focused)
+			if selected then
+				confirm()
+			else
+				select(focused)
+			end
+		elseif action == "back" then
+			back()
 		end
 	end)
 
@@ -1806,6 +3083,7 @@ function RaceSelect.run(stage: any, startIndex: number?): number
 		task.wait()
 	end
 	stage:onAction(nil)
+	floatToken += 1
 	task.wait(0.7)
 	return chosen :: number
 end
@@ -1814,7 +3092,7 @@ return RaceSelect
 ]]></string>
       </Properties>
     </Item>
-    <Item class="ModuleScript" referent="6">
+    <Item class="ModuleScript" referent="8">
       <Properties>
         <string name="Name">Stage</string>
         <string name="Source"><![CDATA[-- Hollow Pixel: the intro's screen and shared effects.

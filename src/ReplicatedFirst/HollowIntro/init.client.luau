@@ -2,13 +2,14 @@
 -- Lives in ReplicatedFirst so it shows before the rest of the game loads.
 --
 -- Flow:
---   1. Title card                         (Battle.title)
---   2. Cut to black, the opening fight    (Battle.fight)
---   3. Race select                        (RaceSelect.run)
---   4. Customization, with Back to race   (Customize.run)
+--   1. Title over the illustrated map       (Battle.title)
+--   2. KAZEA's opening on the rainy sky,    (Battle.fight)
+--      one CLASH button, scripted clash, white-out. Cannot be lost.
+--   3. Race select: Shinigami / Hollow / Arrancar by emblem (RaceSelect.run)
+--   4. Universal avatar, with Back to race  (Customize.run)
 --   5. Finish: fade out, restore CoreGui, signal completion
 --
--- SKIP (button, Tab, gamepad Y) jumps from the title or fight straight to
+-- SKIP (button, Tab, gamepad Y) jumps from the title or opening straight to
 -- race select. Race select and customization cannot be skipped, but any
 -- script error falls through to finish() so the overlay never traps anyone.
 --
@@ -17,7 +18,7 @@
 --   * ReplicatedFirst.IntroFinished (BindableEvent) fires with the selection
 --     table, or nil if the intro was disabled or failed.
 -- The selection is also put on the player as attributes "Race" (string) and
--- "Customization" (JSON). These are client-side only: they are NOT saved
+-- "Customization" (JSON: { race, look, appearance }, see docs/intro.md). These are client-side only: they are NOT saved
 -- and the server cannot see them. See docs/intro.md for the server hook.
 
 local ReplicatedFirst = game:GetService("ReplicatedFirst")
@@ -33,6 +34,7 @@ local Stage = require(script:WaitForChild("Stage"))
 local Battle = require(script:WaitForChild("Battle"))
 local RaceSelect = require(script:WaitForChild("RaceSelect"))
 local Customize = require(script:WaitForChild("Customize"))
+local Avatar = require(script:WaitForChild("Avatar"))
 
 local finishedEvent = Instance.new("BindableEvent")
 finishedEvent.Name = "IntroFinished"
@@ -69,10 +71,6 @@ local stage = Stage.new()
 
 local finished = false
 
-local function colorToHex(c: Color3): string
-	return string.format("#%02X%02X%02X", math.round(c.R * 255), math.round(c.G * 255), math.round(c.B * 255))
-end
-
 local function finish(selection: Customize.Result?)
 	if finished then
 		return
@@ -82,12 +80,9 @@ local function finish(selection: Customize.Result?)
 	stage:stopShake()
 
 	local payload = nil
-	if selection and selection.action == "confirm" then
-		local colors = {}
-		for key, color in selection.colors or {} do
-			colors[key] = colorToHex(color)
-		end
-		payload = { race = selection.race, choices = selection.choices, colors = colors }
+	if selection and selection.action == "confirm" and selection.look then
+		local look = Avatar.sanitize(selection.look)
+		payload = { race = selection.race, look = look, appearance = Avatar.describe(look) }
 		-- Client-side only. Nothing here is saved.
 		player:SetAttribute("Race", selection.race)
 		player:SetAttribute("Customization", HttpService:JSONEncode(payload))
@@ -147,14 +142,18 @@ local function menus()
 	-- Come out of the white-out (or wherever a skip left the screen).
 	Pixel.tween(stage.flashFrame, Config.Timing.ScreenFade, { BackgroundTransparency = 1 })
 
+	stage.flashFrame:ClearAllChildren()
+
 	local raceIndex = 1
+	local look: Avatar.Look? = nil
 	while true do
 		raceIndex = RaceSelect.run(stage, raceIndex)
-		local result = Customize.run(stage, raceIndex)
+		local result = Customize.run(stage, raceIndex, look)
 		if result.action == "confirm" then
 			finish(result)
 			return
 		end
+		look = result.look
 	end
 end
 

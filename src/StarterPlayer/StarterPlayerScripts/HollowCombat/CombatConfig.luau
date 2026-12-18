@@ -31,25 +31,23 @@ CombatConfig.Actions = {
 	Release = { Name = "RELEASE", Sp = 0 }, -- needs a full gauge
 }
 
--- Each race has its own skill and its own flavour of Release.
+-- Each race has its own skill and its own flavour of Release. Every race
+-- uses the same universal avatar; Release lights its outline in the race
+-- colour (see HollowCombat/init.client.luau).
 CombatConfig.Races = {
 	Shinigami = {
 		Skill = { Name = "SPIRIT SLASH", Damage = { 18, 24 }, Sp = 15 },
 		ReleaseName = "RELEASE",
 		Finisher = { Name = "CRESCENT WAVE", Damage = { 44, 52 } },
-		-- Look while released: a different sprite and/or colour overrides.
-		ReleasedSprite = "ReaperReleased",
 		-- Attack effects: "slash" plays at the target, "shot" flies to it.
 		Fx = {
 			Strike = { kind = "slash", image = "FxSlash" },
 			Skill = { kind = "shot", image = "FxCrescent", size = 0.3 },
 			Finisher = { kind = "shot", image = "FxCrescent", size = 0.6, count = 1 },
 		},
-		ReleasedColors = {},
 	},
 	Hollow = {
 		Skill = { Name = "RAVAGE", Damage = { 14, 18 }, Sp = 15, Heal = 10 },
-		-- Release turns the Hollow into its evolved arrancar form.
 		ReleaseName = "EVOLVE",
 		Fx = {
 			Strike = { kind = "slash", image = "FxClaw" },
@@ -57,20 +55,16 @@ CombatConfig.Races = {
 			Finisher = { kind = "shot", image = "FxCrescent", size = 0.55, count = 2 },
 		},
 		Finisher = { Name = "CRIMSON ROAR", Damage = { 40, 48 }, Heal = 15 },
-		ReleasedSprite = "Arrancar",
-		ReleasedColors = {},
 	},
-	Quincy = {
-		Skill = { Name = "LIGHT ARROW", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35 },
-		ReleaseName = "ASCEND",
+	Arrancar = {
+		Skill = { Name = "VOID LANCE", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35 },
+		ReleaseName = "AWAKEN",
 		Fx = {
-			Strike = { kind = "shot", image = "FxArrow", size = 0.12 },
-			Skill = { kind = "shot", image = "FxArrow", size = 0.2 },
-			Finisher = { kind = "shot", image = "FxArrow", size = 0.22, count = 5 },
+			Strike = { kind = "slash", image = "FxSlash" },
+			Skill = { kind = "shot", image = "FxCrescent", size = 0.26 },
+			Finisher = { kind = "shot", image = "FxCrescent", size = 0.5, count = 3 },
 		},
-		Finisher = { Name = "STAR VOLLEY", Damage = { 46, 54 } },
-		ReleasedSprite = nil,
-		ReleasedColors = { W = Color3.fromRGB(220, 240, 255), E = Color3.fromRGB(170, 230, 255), A = Color3.fromRGB(255, 255, 255), h = Color3.fromRGB(230, 240, 255) },
+		Finisher = { Name = "HOLLOW FLARE", Damage = { 46, 54 } },
 	},
 }
 
