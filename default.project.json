@@ -1,0 +1,12 @@
+{
+  "name": "Hollow Pixel",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedFirst": {
+      "$className": "ReplicatedFirst",
+      "HollowIntro": {
+        "$path": "src/ReplicatedFirst/HollowIntro"
+      }
+    }
+  }
+}
