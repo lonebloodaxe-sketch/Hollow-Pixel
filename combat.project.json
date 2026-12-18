@@ -1,0 +1,6 @@
+{
+  "name": "HollowCombat",
+  "tree": {
+    "$path": "src/StarterPlayer/StarterPlayerScripts/HollowCombat"
+  }
+}

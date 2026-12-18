@@ -68,7 +68,7 @@ function Battle.title(stage: any)
 end
 
 -- Builds the ruined city under a storm: two parallax layers of broken walls.
-local function buildRuins(scene: Frame): (Frame, Frame)
+function Battle.buildRuins(scene: Frame): (Frame, Frame)
 	Stage.gradient(scene, P.StormTop, P.StormLow)
 
 	local farColors = Pixel.colorsWith(C, {
@@ -132,7 +132,7 @@ function Battle.fight(stage: any)
 
 	-- Reveal: the hero hangs in the air above the ruins in heavy rain.
 	local scene = stage:newScene(P.Black)
-	local far, near = buildRuins(scene)
+	local far, near = Battle.buildRuins(scene)
 	stage:particles(scene, 60, Color3.fromRGB(60, 62, 72), 6, 3, Rect.new(0, 0.6, 1, 0.9))
 	stage:particles(scene, 60, P.Ember, 3, 3, Rect.new(0, 0.75, 1, 0.95))
 	local rain = stage:rain(scene, 6)

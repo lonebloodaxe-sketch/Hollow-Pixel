@@ -7,6 +7,15 @@
       "HollowIntro": {
         "$path": "src/ReplicatedFirst/HollowIntro"
       }
+    },
+    "StarterPlayer": {
+      "$className": "StarterPlayer",
+      "StarterPlayerScripts": {
+        "$className": "StarterPlayerScripts",
+        "HollowCombat": {
+          "$path": "src/StarterPlayer/StarterPlayerScripts/HollowCombat"
+        }
+      }
     }
   }
 }

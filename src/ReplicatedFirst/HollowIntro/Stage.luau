@@ -18,15 +18,16 @@ export type Action = "left" | "right" | "up" | "down" | "confirm" | "back" | "sk
 local Stage = {}
 Stage.__index = Stage
 
-function Stage.new()
+-- name/displayOrder let other screens (the combat prototype) reuse this.
+function Stage.new(name: string?, displayOrder: number?)
 	local self = setmetatable({}, Stage)
 	local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
 
 	local gui = Instance.new("ScreenGui")
-	gui.Name = "HollowIntro"
+	gui.Name = name or "HollowIntro"
 	gui.IgnoreGuiInset = true
 	gui.ResetOnSpawn = false
-	gui.DisplayOrder = 1000
+	gui.DisplayOrder = displayOrder or 1000
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	self.gui = gui
 
