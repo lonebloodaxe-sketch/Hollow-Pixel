@@ -92,12 +92,9 @@ function RaceSelect.backdrop(parent: GuiObject, kind: string, z: number): Frame
 end
 
 -- The race's character sprite with its colours applied.
-function RaceSelect.characterSprite(race: any, overrides: { [string]: Color3 }?): Frame
-	local colors = Pixel.colorsWith(C, race.Colors)
-	if overrides then
-		colors = Pixel.colorsWith(colors, overrides)
-	end
-	return Pixel.sprite(Config.Sprites[race.Sprite], colors)
+function RaceSelect.characterSprite(race: any, overrides: { [string]: Color3 }?): GuiObject
+	local colors = Pixel.colorsWith(race.Colors, overrides)
+	return Stage.character(race.Sprite, { colors = colors, face = "right" })
 end
 
 -- Shows the race cards and yields until the player picks one.
@@ -133,7 +130,7 @@ function RaceSelect.run(stage: any, startIndex: number?): number
 		glow: Frame,
 		dim: Frame,
 		stroke: UIStroke,
-		sprite: Frame,
+		sprite: GuiObject,
 		button: TextButton,
 		basePos: UDim2,
 	}
@@ -171,7 +168,7 @@ function RaceSelect.run(stage: any, startIndex: number?): number
 
 		local sprite = RaceSelect.characterSprite(race)
 		sprite.Parent = root
-		Stage.place(sprite, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 0.74), UDim2.fromScale(0.7, 0.5), 4)
+		Stage.place(sprite, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 0.78), UDim2.fromScale(if sprite:IsA("ImageLabel") then 1 else 0.7, if sprite:IsA("ImageLabel") then 0.66 else 0.5), 4)
 
 		local band = Instance.new("Frame")
 		band.BackgroundColor3 = P.Black

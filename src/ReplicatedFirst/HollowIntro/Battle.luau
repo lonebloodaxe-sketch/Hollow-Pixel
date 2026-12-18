@@ -11,7 +11,6 @@ local Stage = require(script.Parent:WaitForChild("Stage"))
 local P = Config.Palette
 local C = Config.SpriteColors
 local T = Config.Timing
-local S = Config.Sprites
 
 local Battle = {}
 
@@ -67,9 +66,26 @@ function Battle.title(stage: any)
 	rain:stop()
 end
 
--- Builds the ruined city under a storm: two parallax layers of broken walls.
-function Battle.buildRuins(scene: Frame): (Frame, Frame)
+-- Builds the ruined city under a storm. Uses the illustrated background
+-- when Config.Images.Ruins is set, else two parallax layers of pixel walls.
+-- Returns the two layers to drift (the same image twice when illustrated).
+function Battle.buildRuins(scene: Frame): (GuiObject, GuiObject)
 	Stage.gradient(scene, P.StormTop, P.StormLow)
+
+	if Config.Images.Ruins ~= "" then
+		local bg = Instance.new("ImageLabel")
+		bg.Name = "Ruins"
+		bg.BackgroundTransparency = 1
+		bg.Image = Config.Images.Ruins
+		bg.ScaleType = Enum.ScaleType.Crop
+		bg.ResampleMode = Enum.ResamplerMode.Pixelated
+		bg.AnchorPoint = Vector2.new(0.5, 1)
+		bg.Position = UDim2.fromScale(0.5, 1.02)
+		bg.Size = UDim2.fromScale(1.08, 1.06)
+		bg.ZIndex = 2
+		bg.Parent = scene
+		return bg, bg
+	end
 
 	local farColors = Pixel.colorsWith(C, {
 		G = Color3.fromRGB(70, 76, 92),
@@ -90,15 +106,17 @@ function Battle.buildRuins(scene: Frame): (Frame, Frame)
 	return far, near
 end
 
-local function sprite(scene: Frame, rows: { string }, anchor: Vector2, pos: UDim2, size: UDim2, z: number): Frame
-	local s = Pixel.sprite(rows, C, scene)
-	Stage.place(s, anchor, pos, size, z)
-	return s
+-- A character (image or sprite) placed by height.
+local function char(scene: Frame, name: string, pos: UDim2, height: number, z: number, face: string?): GuiObject
+	local c = Stage.character(name, { face = face or "right" })
+	Stage.placeCharacter(c, scene, Vector2.new(0.5, 1), pos, height, z)
+	return c
 end
 
--- A black copy of a sprite laid over it, shown for impact frames.
-local function silhouetteOf(scene: Frame, rows: { string }, original: Frame): Frame
-	local s = Pixel.sprite(rows, Pixel.silhouetteColors(rows, Color3.new(0, 0, 0)), scene)
+-- A flat-colour copy of a character laid over it (impact frames).
+local function silhouetteOf(scene: Frame, name: string, original: GuiObject, color: Color3, face: string?): GuiObject
+	local s = Stage.character(name, { tint = color, face = face or "right" })
+	s.Parent = scene
 	Stage.place(s, original.AnchorPoint, original.Position, original.Size, original.ZIndex + 1)
 	s.Visible = false
 	return s
@@ -110,12 +128,13 @@ local function lightning(stage: any)
 end
 
 -- Afterimages left behind by a flash step.
-local function afterimages(scene: Frame, rows: { string }, from: Frame, count: number)
+local function afterimages(scene: Frame, name: string, from: GuiObject, count: number)
 	for i = 1, count do
-		local ghost = Pixel.sprite(rows, Pixel.silhouetteColors(rows, P.Crimson), scene)
+		local ghost = Stage.character(name, { tint = P.Crimson, face = "right" })
+		ghost.Parent = scene
 		Stage.place(ghost, from.AnchorPoint, from.Position + UDim2.fromScale((i - 1) * 0.025, 0), from.Size, from.ZIndex - 1)
-		Pixel.setSpriteTransparency(ghost, 0.3 + i * 0.15)
-		Pixel.fadeSprite(ghost, 0.35 + i * 0.05, 1)
+		Stage.setTransparency(ghost, 0.3 + i * 0.15)
+		Stage.fade(ghost, 0.35 + i * 0.05, 1)
 		task.delay(0.5, function()
 			ghost:Destroy()
 		end)
@@ -147,8 +166,7 @@ function Battle.fight(stage: any)
 	Pixel.tween(cover, 1.2, { BackgroundTransparency = 1 })
 
 	local heroPos = UDim2.fromScale(0.3, 0.52)
-	local heroSize = UDim2.fromScale(0.14, 0.3)
-	local hero = sprite(scene, S.Reaper, Vector2.new(0.5, 1), heroPos, heroSize, 7)
+	local hero = char(scene, "Reaper", heroPos, 0.3, 7)
 
 	-- Hover bob in whole pixel steps.
 	local hovering = true
@@ -171,7 +189,7 @@ function Battle.fight(stage: any)
 
 	-- The rival is simply there after the next lightning strike.
 	local rivalPos = UDim2.fromScale(0.78, 0.8)
-	local rival = sprite(scene, S.Sovereign, Vector2.new(0.5, 1), rivalPos, UDim2.fromScale(0.2, 0.44), 7)
+	local rival = char(scene, "Sovereign", rivalPos, 0.44, 7, "left")
 	rival.Visible = false
 	lightning(stage)
 	task.wait(0.06)
@@ -187,10 +205,11 @@ function Battle.fight(stage: any)
 	-- Blocked strike: KAZE lunges, the Sovereign does not even move.
 	hovering = false
 	hero:Destroy()
-	local strike = sprite(scene, S.ReaperStrike, Vector2.new(0.5, 1), heroPos, UDim2.fromScale(0.18, 0.3), 7)
+	local strike = char(scene, "ReaperStrike", heroPos, 0.3, 7)
 	Pixel.tween(strike, 0.18, { Position = UDim2.fromScale(0.62, 0.66) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 	task.wait(0.18)
 	stage:playSound(Config.Sounds.Clang, 0.8)
+	stage:slashFx(scene, "FxSlash", Vector2.new(0.7, 0.5), 0.35, P.Gold)
 	stage:burst(scene, Vector2.new(0.7, 0.52), P.Gold, 18)
 	stage:burst(scene, Vector2.new(0.7, 0.52), P.White, 10)
 	stage:shockwave(scene, Vector2.new(0.7, 0.52), P.White, 0.05, 0.3, 0.3)
@@ -209,7 +228,8 @@ function Battle.fight(stage: any)
 	dark.Parent = scene
 	Pixel.tween(dark, 0.4, { BackgroundTransparency = 0.15 })
 	local heroAt = strike.Position
-	local glowSil = Pixel.sprite(S.ReaperStrike, Pixel.silhouetteColors(S.ReaperStrike, P.White), scene)
+	local glowSil = Stage.character("ReaperStrike", { tint = if Stage.hasImage("ReaperStrike") then P.Crimson else P.White, face = "right" })
+	glowSil.Parent = scene
 	Stage.place(glowSil, strike.AnchorPoint, heroAt, strike.Size, 11)
 	strike:Destroy()
 	rain:freeze(Vector2.new(heroAt.X.Scale, heroAt.Y.Scale - 0.15), 0.16, T.Release)
@@ -225,7 +245,7 @@ function Battle.fight(stage: any)
 	stage:flash(P.Crimson, 0.03, 0.05, 0.3)
 	stage:shake(0.8, 16)
 	glowSil:Destroy()
-	local released = sprite(scene, S.ReaperReleased, Vector2.new(0.5, 1), heroAt, UDim2.fromScale(0.15, 0.32), 11)
+	local released = char(scene, "ReaperReleased", heroAt, 0.32, 11)
 	stage:particles(scene, T.Release + T.FlashStep, P.Crimson, 45, 10, Rect.new(heroAt.X.Scale - 0.08, 0, heroAt.X.Scale + 0.08, heroAt.Y.Scale))
 	stage:shockwave(scene, Vector2.new(heroAt.X.Scale, heroAt.Y.Scale - 0.15), P.Crimson, 0.05, 0.9, 0.6, 12)
 	task.wait(T.Release - 0.5 - wordLen * 0.05)
@@ -235,7 +255,7 @@ function Battle.fight(stage: any)
 
 	-- Flash step: KAZE is gone; rain around him freezes and vanishes.
 	stage:playSound(Config.Sounds.FlashStep, 0.8)
-	afterimages(scene, S.ReaperReleased, released, 3)
+	afterimages(scene, "ReaperReleased", released, 3)
 	local vanishAt = Vector2.new(released.Position.X.Scale, released.Position.Y.Scale - 0.15)
 	released.Visible = false
 	rain:freeze(vanishAt, Config.Rain.FreezeRadius, T.FlashStep)
@@ -245,18 +265,17 @@ function Battle.fight(stage: any)
 	-- Reappears in the air right in front of the Sovereign.
 	released.Position = UDim2.fromScale(0.6, 0.6)
 	released.Visible = true
-	afterimages(scene, S.ReaperReleased, released, 2)
+	afterimages(scene, "ReaperReleased", released, 2)
 	rain:freeze(Vector2.new(0.6, 0.45), Config.Rain.FreezeRadius * 0.6, T.FlashStep)
 	task.wait(T.FlashStep * 0.45)
 
 	-- Final clash: a crimson crescent meets the pale blade.
-	local wave = Pixel.sprite(Pixel.crescent(36, "k", "C"), C, scene)
-	Stage.place(wave, Vector2.new(0.5, 0.5), UDim2.fromScale(0.55, 0.5), UDim2.fromScale(0.3, 0.3), 8)
-	Pixel.tween(wave, 0.22, { Position = UDim2.fromScale(0.74, 0.5), Size = UDim2.fromScale(0.5, 0.5) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	stage:projectileFx(scene, "FxCrescent", Vector2.new(0.55, 0.5), Vector2.new(0.74, 0.5), 0.45, 0.22, P.Crimson)
+	stage:projectileFx(scene, "FxPaleBlade", Vector2.new(0.9, 0.5), Vector2.new(0.76, 0.5), 0.3, 0.22, P.RivalBlade)
 	task.wait(0.22)
 
-	local heroSil = silhouetteOf(scene, S.ReaperReleased, released)
-	local rivalSil = silhouetteOf(scene, S.Sovereign, rival)
+	local heroSil = silhouetteOf(scene, "ReaperReleased", released, Color3.new(0, 0, 0))
+	local rivalSil = silhouetteOf(scene, "Sovereign", rival, Color3.new(0, 0, 0), "left")
 	stage:playSound(Config.Sounds.Impact, 1)
 	-- Impact frame: white world, black silhouettes.
 	local white = Instance.new("Frame")
@@ -269,14 +288,12 @@ function Battle.fight(stage: any)
 	rivalSil.Visible = true
 	Stage.setZ(heroSil, 8)
 	Stage.setZ(rivalSil, 8)
-	wave.Visible = false
 	rain:clearAll(0.6)
 	stage:shake(1.2, 28)
 	task.wait(0.14)
 	white:Destroy()
 	heroSil:Destroy()
 	rivalSil:Destroy()
-	wave:Destroy()
 	stage:burst(scene, Vector2.new(0.74, 0.5), P.Crimson, 30)
 	stage:burst(scene, Vector2.new(0.74, 0.5), P.RivalBlade, 30)
 	stage:shockwave(scene, Vector2.new(0.74, 0.5), P.White, 0.05, 1.6, 0.7)

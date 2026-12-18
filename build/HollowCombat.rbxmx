@@ -115,25 +115,30 @@ local function runEncounter(): string
 	-- Fighters.
 	local playerPos = UDim2.fromScale(0.26, 0.66)
 	local bossPos = UDim2.fromScale(0.76, 0.66)
-	local playerSprite: Frame
+	local playerSprite: GuiObject
 
 	local function buildPlayerSprite(released: boolean)
 		if playerSprite then
 			playerSprite:Destroy()
 		end
 		local spriteName = race.Sprite
-		local colors = Pixel.colorsWith(Pixel.colorsWith(C, race.Colors), look)
+		local colors = Pixel.colorsWith(race.Colors, look)
+		local tint: Color3? = nil
 		if released then
 			spriteName = raceRules.ReleasedSprite or spriteName
 			colors = Pixel.colorsWith(colors, raceRules.ReleasedColors)
+			-- Illustrated races without a released image glow in their aura.
+			if Stage.hasImage(spriteName) and not raceRules.ReleasedSprite then
+				tint = aura:Lerp(Color3.new(1, 1, 1), 0.55)
+			end
 		end
-		playerSprite = Pixel.sprite(Config.Sprites[spriteName], colors, scene)
-		Stage.place(playerSprite, Vector2.new(0.5, 1), playerPos, UDim2.fromScale(0.16, 0.3), 7)
+		playerSprite = Stage.character(spriteName, { colors = colors, face = "right", tint = tint })
+		Stage.placeCharacter(playerSprite, scene, Vector2.new(0.5, 1), playerPos, 0.3, 7)
 	end
 	buildPlayerSprite(false)
 
-	local boss = Pixel.sprite(Config.Sprites.Sovereign, C, scene)
-	Stage.place(boss, Vector2.new(0.5, 1), bossPos, UDim2.fromScale(0.2, 0.42), 7)
+	local boss = Stage.character("Sovereign", { face = "left" })
+	Stage.placeCharacter(boss, scene, Vector2.new(0.5, 1), bossPos, 0.42, 7)
 
 	-- Guard shimmer around the boss while his guard holds.
 	local guardRing = Pixel.sprite(Pixel.ring(28, "S"), C, scene)
@@ -240,7 +245,7 @@ local function runEncounter(): string
 		end)
 	end
 
-	local function lunge(sprite: Frame, home: UDim2, toward: UDim2)
+	local function lunge(sprite: GuiObject, home: UDim2, toward: UDim2)
 		Pixel.tween(sprite, 0.12, { Position = toward }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 		task.wait(0.12)
 		task.delay(0.1, function()
@@ -251,32 +256,61 @@ local function runEncounter(): string
 	local bossHit = Vector2.new(0.76, 0.46)
 	local playerHit = Vector2.new(0.26, 0.52)
 
+	-- Plays the effect for one attack (from CombatConfig Fx entries).
+	local function attackFx(fx: any, from: Vector2, to: Vector2, color: Color3, flip: boolean?)
+		if not fx then
+			stage:burst(scene, to, color, 14)
+			return
+		end
+		local count = fx.count or 1
+		for i = 1, count do
+			local jitter = Vector2.new(0, (i - (count + 1) / 2) * 0.05)
+			if fx.kind == "slash" then
+				stage:slashFx(scene, fx.image, to + jitter, fx.size or 0.32, color, flip)
+			else
+				stage:projectileFx(scene, fx.image, from + jitter, to + jitter, fx.size or 0.25, 0.28, color, flip)
+			end
+			if count > 1 then
+				task.wait(0.08)
+			end
+		end
+	end
+
+	local currentAction: string? = nil
+
 	local function play(events: { any })
 		for _, e in events do
 			if e.text then
 				log.Text = e.text
 			end
 			if e.kind == "damage" and e.target == "boss" then
-				lunge(playerSprite, playerPos, UDim2.fromScale(0.6, 0.66))
+				local fx = raceRules.Fx and raceRules.Fx[currentAction or "Strike"] or (raceRules.Fx and raceRules.Fx.Strike)
+				if not fx or fx.kind == "slash" then
+					lunge(playerSprite, playerPos, UDim2.fromScale(0.6, 0.66))
+				end
 				stage:playSound(Config.Sounds.Clang, 0.7)
-				stage:burst(scene, bossHit, aura, 14)
+				attackFx(fx, playerHit, bossHit, aura)
 				popNumber(bossHit, tostring(e.amount), P.White)
 				stage:shake(0.25, 8)
 			elseif e.kind == "blocked" then
-				lunge(playerSprite, playerPos, UDim2.fromScale(0.6, 0.66))
+				local fx = raceRules.Fx and raceRules.Fx[currentAction or "Strike"] or (raceRules.Fx and raceRules.Fx.Strike)
+				if not fx or fx.kind == "slash" then
+					lunge(playerSprite, playerPos, UDim2.fromScale(0.6, 0.66))
+				end
 				stage:playSound(Config.Sounds.Clang, 0.7)
-				stage:burst(scene, bossHit, P.Gold, 10)
+				attackFx(fx, playerHit, bossHit, P.Gold)
 				popNumber(bossHit, "0", P.RivalBlade)
 			elseif e.kind == "damage" and e.target == "player" then
-				lunge(boss, bossPos, UDim2.fromScale(0.42, 0.66))
-				stage:burst(scene, playerHit, P.RivalBlade, 14)
+				lunge(boss, bossPos, UDim2.fromScale(0.68, 0.66))
+				attackFx(CombatConfig.Boss.Fx, bossHit, playerHit, P.RivalBlade)
 				popNumber(playerHit, tostring(e.amount), P.Crimson)
 				stage:flash(P.Blood, 0.03, 0.02, 0.2)
 				stage:shake(0.3, 10)
 			elseif e.kind == "heal" then
 				popNumber(playerHit, "+" .. e.amount, Color3.fromRGB(90, 230, 120))
 			elseif e.kind == "dodge" then
-				lunge(boss, bossPos, UDim2.fromScale(0.42, 0.66))
+				lunge(boss, bossPos, UDim2.fromScale(0.68, 0.66))
+				attackFx(CombatConfig.Boss.Fx, bossHit, playerHit - Vector2.new(0.1, 0), P.RivalBlade)
 				playerSprite.Visible = false
 				stage:playSound(Config.Sounds.FlashStep, 0.8)
 				rain:freeze(Vector2.new(playerHit.X, playerHit.Y), Config.Rain.FreezeRadius * 0.8, 0.7)
@@ -326,6 +360,8 @@ local function runEncounter(): string
 		end
 		busy = true
 		stage:playSound(Config.Sounds.UiSelect, 0.5)
+		-- A speed-step counter is a plain strike; everything else uses its own effect.
+		currentAction = if slot.id == "SpeedStep" then "Strike" else slot.id
 		play(state:act(slot.id))
 		busy = false
 	end
@@ -496,12 +532,23 @@ CombatConfig.Races = {
 		Finisher = { Name = "CRESCENT WAVE", Damage = { 44, 52 } },
 		-- Look while released: a different sprite and/or colour overrides.
 		ReleasedSprite = "ReaperReleased",
+		-- Attack effects: "slash" plays at the target, "shot" flies to it.
+		Fx = {
+			Strike = { kind = "slash", image = "FxSlash" },
+			Skill = { kind = "shot", image = "FxCrescent", size = 0.3 },
+			Finisher = { kind = "shot", image = "FxCrescent", size = 0.6, count = 1 },
+		},
 		ReleasedColors = {},
 	},
 	Hollow = {
 		Skill = { Name = "RAVAGE", Damage = { 14, 18 }, Sp = 15, Heal = 10 },
 		-- Release turns the Hollow into its evolved arrancar form.
 		ReleaseName = "EVOLVE",
+		Fx = {
+			Strike = { kind = "slash", image = "FxClaw" },
+			Skill = { kind = "slash", image = "FxClaw", size = 0.45 },
+			Finisher = { kind = "shot", image = "FxCrescent", size = 0.55, count = 2 },
+		},
 		Finisher = { Name = "CRIMSON ROAR", Damage = { 40, 48 }, Heal = 15 },
 		ReleasedSprite = "Arrancar",
 		ReleasedColors = {},
@@ -509,6 +556,11 @@ CombatConfig.Races = {
 	Quincy = {
 		Skill = { Name = "LIGHT ARROW", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35 },
 		ReleaseName = "ASCEND",
+		Fx = {
+			Strike = { kind = "shot", image = "FxArrow", size = 0.12 },
+			Skill = { kind = "shot", image = "FxArrow", size = 0.2 },
+			Finisher = { kind = "shot", image = "FxArrow", size = 0.22, count = 5 },
+		},
 		Finisher = { Name = "STAR VOLLEY", Damage = { 46, 54 } },
 		ReleasedSprite = nil,
 		ReleasedColors = { W = Color3.fromRGB(220, 240, 255), E = Color3.fromRGB(170, 230, 255), A = Color3.fromRGB(255, 255, 255), h = Color3.fromRGB(230, 240, 255) },
@@ -520,6 +572,8 @@ CombatConfig.Races = {
 CombatConfig.Boss = {
 	Name = "THE SOVEREIGN",
 	MaxHp = 260,
+	-- The Sovereign's attacks fly at the player as pale-light blasts.
+	Fx = { kind = "shot", image = "FxPaleBlade", size = 0.25 },
 	GuardedMultiplier = 0, -- ordinary attacks while guarded
 	ReleasedThroughGuard = 0.5, -- released attacks while guarded
 	-- Moves the boss can use. Intent text is shown a turn ahead so the

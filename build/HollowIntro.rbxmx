@@ -219,7 +219,6 @@ local Stage = require(script.Parent:WaitForChild("Stage"))
 local P = Config.Palette
 local C = Config.SpriteColors
 local T = Config.Timing
-local S = Config.Sprites
 
 local Battle = {}
 
@@ -275,9 +274,26 @@ function Battle.title(stage: any)
 	rain:stop()
 end
 
--- Builds the ruined city under a storm: two parallax layers of broken walls.
-function Battle.buildRuins(scene: Frame): (Frame, Frame)
+-- Builds the ruined city under a storm. Uses the illustrated background
+-- when Config.Images.Ruins is set, else two parallax layers of pixel walls.
+-- Returns the two layers to drift (the same image twice when illustrated).
+function Battle.buildRuins(scene: Frame): (GuiObject, GuiObject)
 	Stage.gradient(scene, P.StormTop, P.StormLow)
+
+	if Config.Images.Ruins ~= "" then
+		local bg = Instance.new("ImageLabel")
+		bg.Name = "Ruins"
+		bg.BackgroundTransparency = 1
+		bg.Image = Config.Images.Ruins
+		bg.ScaleType = Enum.ScaleType.Crop
+		bg.ResampleMode = Enum.ResamplerMode.Pixelated
+		bg.AnchorPoint = Vector2.new(0.5, 1)
+		bg.Position = UDim2.fromScale(0.5, 1.02)
+		bg.Size = UDim2.fromScale(1.08, 1.06)
+		bg.ZIndex = 2
+		bg.Parent = scene
+		return bg, bg
+	end
 
 	local farColors = Pixel.colorsWith(C, {
 		G = Color3.fromRGB(70, 76, 92),
@@ -298,15 +314,17 @@ function Battle.buildRuins(scene: Frame): (Frame, Frame)
 	return far, near
 end
 
-local function sprite(scene: Frame, rows: { string }, anchor: Vector2, pos: UDim2, size: UDim2, z: number): Frame
-	local s = Pixel.sprite(rows, C, scene)
-	Stage.place(s, anchor, pos, size, z)
-	return s
+-- A character (image or sprite) placed by height.
+local function char(scene: Frame, name: string, pos: UDim2, height: number, z: number, face: string?): GuiObject
+	local c = Stage.character(name, { face = face or "right" })
+	Stage.placeCharacter(c, scene, Vector2.new(0.5, 1), pos, height, z)
+	return c
 end
 
--- A black copy of a sprite laid over it, shown for impact frames.
-local function silhouetteOf(scene: Frame, rows: { string }, original: Frame): Frame
-	local s = Pixel.sprite(rows, Pixel.silhouetteColors(rows, Color3.new(0, 0, 0)), scene)
+-- A flat-colour copy of a character laid over it (impact frames).
+local function silhouetteOf(scene: Frame, name: string, original: GuiObject, color: Color3, face: string?): GuiObject
+	local s = Stage.character(name, { tint = color, face = face or "right" })
+	s.Parent = scene
 	Stage.place(s, original.AnchorPoint, original.Position, original.Size, original.ZIndex + 1)
 	s.Visible = false
 	return s
@@ -318,12 +336,13 @@ local function lightning(stage: any)
 end
 
 -- Afterimages left behind by a flash step.
-local function afterimages(scene: Frame, rows: { string }, from: Frame, count: number)
+local function afterimages(scene: Frame, name: string, from: GuiObject, count: number)
 	for i = 1, count do
-		local ghost = Pixel.sprite(rows, Pixel.silhouetteColors(rows, P.Crimson), scene)
+		local ghost = Stage.character(name, { tint = P.Crimson, face = "right" })
+		ghost.Parent = scene
 		Stage.place(ghost, from.AnchorPoint, from.Position + UDim2.fromScale((i - 1) * 0.025, 0), from.Size, from.ZIndex - 1)
-		Pixel.setSpriteTransparency(ghost, 0.3 + i * 0.15)
-		Pixel.fadeSprite(ghost, 0.35 + i * 0.05, 1)
+		Stage.setTransparency(ghost, 0.3 + i * 0.15)
+		Stage.fade(ghost, 0.35 + i * 0.05, 1)
 		task.delay(0.5, function()
 			ghost:Destroy()
 		end)
@@ -355,8 +374,7 @@ function Battle.fight(stage: any)
 	Pixel.tween(cover, 1.2, { BackgroundTransparency = 1 })
 
 	local heroPos = UDim2.fromScale(0.3, 0.52)
-	local heroSize = UDim2.fromScale(0.14, 0.3)
-	local hero = sprite(scene, S.Reaper, Vector2.new(0.5, 1), heroPos, heroSize, 7)
+	local hero = char(scene, "Reaper", heroPos, 0.3, 7)
 
 	-- Hover bob in whole pixel steps.
 	local hovering = true
@@ -379,7 +397,7 @@ function Battle.fight(stage: any)
 
 	-- The rival is simply there after the next lightning strike.
 	local rivalPos = UDim2.fromScale(0.78, 0.8)
-	local rival = sprite(scene, S.Sovereign, Vector2.new(0.5, 1), rivalPos, UDim2.fromScale(0.2, 0.44), 7)
+	local rival = char(scene, "Sovereign", rivalPos, 0.44, 7, "left")
 	rival.Visible = false
 	lightning(stage)
 	task.wait(0.06)
@@ -395,10 +413,11 @@ function Battle.fight(stage: any)
 	-- Blocked strike: KAZE lunges, the Sovereign does not even move.
 	hovering = false
 	hero:Destroy()
-	local strike = sprite(scene, S.ReaperStrike, Vector2.new(0.5, 1), heroPos, UDim2.fromScale(0.18, 0.3), 7)
+	local strike = char(scene, "ReaperStrike", heroPos, 0.3, 7)
 	Pixel.tween(strike, 0.18, { Position = UDim2.fromScale(0.62, 0.66) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 	task.wait(0.18)
 	stage:playSound(Config.Sounds.Clang, 0.8)
+	stage:slashFx(scene, "FxSlash", Vector2.new(0.7, 0.5), 0.35, P.Gold)
 	stage:burst(scene, Vector2.new(0.7, 0.52), P.Gold, 18)
 	stage:burst(scene, Vector2.new(0.7, 0.52), P.White, 10)
 	stage:shockwave(scene, Vector2.new(0.7, 0.52), P.White, 0.05, 0.3, 0.3)
@@ -417,7 +436,8 @@ function Battle.fight(stage: any)
 	dark.Parent = scene
 	Pixel.tween(dark, 0.4, { BackgroundTransparency = 0.15 })
 	local heroAt = strike.Position
-	local glowSil = Pixel.sprite(S.ReaperStrike, Pixel.silhouetteColors(S.ReaperStrike, P.White), scene)
+	local glowSil = Stage.character("ReaperStrike", { tint = if Stage.hasImage("ReaperStrike") then P.Crimson else P.White, face = "right" })
+	glowSil.Parent = scene
 	Stage.place(glowSil, strike.AnchorPoint, heroAt, strike.Size, 11)
 	strike:Destroy()
 	rain:freeze(Vector2.new(heroAt.X.Scale, heroAt.Y.Scale - 0.15), 0.16, T.Release)
@@ -433,7 +453,7 @@ function Battle.fight(stage: any)
 	stage:flash(P.Crimson, 0.03, 0.05, 0.3)
 	stage:shake(0.8, 16)
 	glowSil:Destroy()
-	local released = sprite(scene, S.ReaperReleased, Vector2.new(0.5, 1), heroAt, UDim2.fromScale(0.15, 0.32), 11)
+	local released = char(scene, "ReaperReleased", heroAt, 0.32, 11)
 	stage:particles(scene, T.Release + T.FlashStep, P.Crimson, 45, 10, Rect.new(heroAt.X.Scale - 0.08, 0, heroAt.X.Scale + 0.08, heroAt.Y.Scale))
 	stage:shockwave(scene, Vector2.new(heroAt.X.Scale, heroAt.Y.Scale - 0.15), P.Crimson, 0.05, 0.9, 0.6, 12)
 	task.wait(T.Release - 0.5 - wordLen * 0.05)
@@ -443,7 +463,7 @@ function Battle.fight(stage: any)
 
 	-- Flash step: KAZE is gone; rain around him freezes and vanishes.
 	stage:playSound(Config.Sounds.FlashStep, 0.8)
-	afterimages(scene, S.ReaperReleased, released, 3)
+	afterimages(scene, "ReaperReleased", released, 3)
 	local vanishAt = Vector2.new(released.Position.X.Scale, released.Position.Y.Scale - 0.15)
 	released.Visible = false
 	rain:freeze(vanishAt, Config.Rain.FreezeRadius, T.FlashStep)
@@ -453,18 +473,17 @@ function Battle.fight(stage: any)
 	-- Reappears in the air right in front of the Sovereign.
 	released.Position = UDim2.fromScale(0.6, 0.6)
 	released.Visible = true
-	afterimages(scene, S.ReaperReleased, released, 2)
+	afterimages(scene, "ReaperReleased", released, 2)
 	rain:freeze(Vector2.new(0.6, 0.45), Config.Rain.FreezeRadius * 0.6, T.FlashStep)
 	task.wait(T.FlashStep * 0.45)
 
 	-- Final clash: a crimson crescent meets the pale blade.
-	local wave = Pixel.sprite(Pixel.crescent(36, "k", "C"), C, scene)
-	Stage.place(wave, Vector2.new(0.5, 0.5), UDim2.fromScale(0.55, 0.5), UDim2.fromScale(0.3, 0.3), 8)
-	Pixel.tween(wave, 0.22, { Position = UDim2.fromScale(0.74, 0.5), Size = UDim2.fromScale(0.5, 0.5) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	stage:projectileFx(scene, "FxCrescent", Vector2.new(0.55, 0.5), Vector2.new(0.74, 0.5), 0.45, 0.22, P.Crimson)
+	stage:projectileFx(scene, "FxPaleBlade", Vector2.new(0.9, 0.5), Vector2.new(0.76, 0.5), 0.3, 0.22, P.RivalBlade)
 	task.wait(0.22)
 
-	local heroSil = silhouetteOf(scene, S.ReaperReleased, released)
-	local rivalSil = silhouetteOf(scene, S.Sovereign, rival)
+	local heroSil = silhouetteOf(scene, "ReaperReleased", released, Color3.new(0, 0, 0))
+	local rivalSil = silhouetteOf(scene, "Sovereign", rival, Color3.new(0, 0, 0), "left")
 	stage:playSound(Config.Sounds.Impact, 1)
 	-- Impact frame: white world, black silhouettes.
 	local white = Instance.new("Frame")
@@ -477,14 +496,12 @@ function Battle.fight(stage: any)
 	rivalSil.Visible = true
 	Stage.setZ(heroSil, 8)
 	Stage.setZ(rivalSil, 8)
-	wave.Visible = false
 	rain:clearAll(0.6)
 	stage:shake(1.2, 28)
 	task.wait(0.14)
 	white:Destroy()
 	heroSil:Destroy()
 	rivalSil:Destroy()
-	wave:Destroy()
 	stage:burst(scene, Vector2.new(0.74, 0.5), P.Crimson, 30)
 	stage:burst(scene, Vector2.new(0.74, 0.5), P.RivalBlade, 30)
 	stage:shockwave(scene, Vector2.new(0.74, 0.5), P.White, 0.05, 1.6, 0.7)
@@ -538,6 +555,54 @@ Config.Sounds = {
 	Impact = "", -- final clash
 	UiMove = "", -- focus moves in menus
 	UiSelect = "", -- confirm in menus
+}
+
+-- Illustrated art uploaded to Roblox (rbxassetid://...). When an entry is
+-- set, that character or backdrop is drawn as an image; when it is "",
+-- the pixel-block sprite of the same name in Config.Sprites is used.
+Config.Images = {
+	Reaper = "rbxassetid://71480025137253",
+	ReaperReleased = "rbxassetid://75373043990630",
+	Sovereign = "rbxassetid://136797786629505",
+	Hollow = "rbxassetid://121887768683376",
+	Arrancar = "rbxassetid://75291483729568",
+	Quincy = "rbxassetid://92469078600370",
+	Ruins = "rbxassetid://119751266561805", -- 16:9 battle background
+	-- Attack effects (transparent images), animated in code.
+	FxSlash = "rbxassetid://96412240681429", -- sword arc
+	FxCrescent = "rbxassetid://112263087863570", -- flying crimson crescent wave
+	FxArrow = "rbxassetid://125807859244149", -- light arrow
+	FxPaleBlade = "rbxassetid://114700665168850", -- the Sovereign's pale-light blast
+	FxClaw = "rbxassetid://139098068170686", -- hollow claw marks
+	FxImpact = "rbxassetid://98445262712517", -- hit burst
+}
+
+-- Pixel size of each uploaded image (for aspect ratio and mirroring).
+-- Anything not listed is treated as 1024 x 1024.
+Config.ImageSizes = {
+	Ruins = Vector2.new(1376, 768),
+	FxSlash = Vector2.new(1672, 941),
+	FxCrescent = Vector2.new(1536, 1024),
+	FxArrow = Vector2.new(1672, 941),
+	FxPaleBlade = Vector2.new(1672, 941),
+	FxClaw = Vector2.new(1448, 1086),
+	FxImpact = Vector2.new(1254, 1254),
+}
+
+-- Poses that have no image of their own reuse another character's image.
+Config.ImageAliases = {
+	ReaperStrike = "Reaper",
+}
+
+-- Which way each image faces. Images are flipped so the player side
+-- faces right and the rival faces left.
+Config.ImageFacing = {
+	Reaper = "right",
+	ReaperReleased = "right",
+	Sovereign = "left",
+	Hollow = "left",
+	Arrancar = "left",
+	Quincy = "right",
 }
 
 -- Optional server hook. If a RemoteEvent with this name exists in
@@ -923,7 +988,18 @@ export type Result = {
 function Customize.run(stage: any, raceIndex: number): Result
 	stage:setCinematic(false)
 	local race = Config.Races[raceIndex]
+	-- Illustrated races can't have per-part palette swaps (they are painted
+	-- images), so only the aura option applies to them for now.
 	local options = race.Options
+	if Stage.hasImage(race.Sprite) then
+		local auraOnly = {}
+		for _, option in race.Options do
+			if option.Key == "aura" then
+				table.insert(auraOnly, option)
+			end
+		end
+		options = auraOnly
+	end
 	local scene = stage:newScene(P.Black)
 	Stage.gradient(scene, P.Black, Color3.fromRGB(24, 22, 30))
 
@@ -974,7 +1050,7 @@ function Customize.run(stage: any, raceIndex: number): Result
 	raceStroke.Color = Color3.new(0, 0, 0)
 	raceStroke.Parent = raceBanner
 
-	local previewSprite: Frame? = nil
+	local previewSprite: GuiObject? = nil
 	local function rebuildPreview()
 		if previewSprite then
 			previewSprite:Destroy()
@@ -1555,12 +1631,9 @@ function RaceSelect.backdrop(parent: GuiObject, kind: string, z: number): Frame
 end
 
 -- The race's character sprite with its colours applied.
-function RaceSelect.characterSprite(race: any, overrides: { [string]: Color3 }?): Frame
-	local colors = Pixel.colorsWith(C, race.Colors)
-	if overrides then
-		colors = Pixel.colorsWith(colors, overrides)
-	end
-	return Pixel.sprite(Config.Sprites[race.Sprite], colors)
+function RaceSelect.characterSprite(race: any, overrides: { [string]: Color3 }?): GuiObject
+	local colors = Pixel.colorsWith(race.Colors, overrides)
+	return Stage.character(race.Sprite, { colors = colors, face = "right" })
 end
 
 -- Shows the race cards and yields until the player picks one.
@@ -1596,7 +1669,7 @@ function RaceSelect.run(stage: any, startIndex: number?): number
 		glow: Frame,
 		dim: Frame,
 		stroke: UIStroke,
-		sprite: Frame,
+		sprite: GuiObject,
 		button: TextButton,
 		basePos: UDim2,
 	}
@@ -1634,7 +1707,7 @@ function RaceSelect.run(stage: any, startIndex: number?): number
 
 		local sprite = RaceSelect.characterSprite(race)
 		sprite.Parent = root
-		Stage.place(sprite, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 0.74), UDim2.fromScale(0.7, 0.5), 4)
+		Stage.place(sprite, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 0.78), UDim2.fromScale(if sprite:IsA("ImageLabel") then 1 else 0.7, if sprite:IsA("ImageLabel") then 0.66 else 0.5), 4)
 
 		local band = Instance.new("Frame")
 		band.BackgroundColor3 = P.Black
@@ -2323,6 +2396,184 @@ function Stage.button(parent: Instance, text: string, pos: UDim2, size: UDim2, z
 	stroke.Thickness = 2
 	stroke.Parent = b
 	return b, stroke
+end
+
+---------------------------------------------------------------------------
+-- Characters: illustrated image when Config.Images has one, else the
+-- pixel-block sprite. Both keep their aspect and are sized by height.
+---------------------------------------------------------------------------
+
+local function imageFor(name: string): (string?, string)
+	local id = Config.Images[name]
+	if id and id ~= "" then
+		return id, name
+	end
+	local alias = Config.ImageAliases[name]
+	if alias then
+		local aliasId = Config.Images[alias]
+		if aliasId and aliasId ~= "" then
+			return aliasId, alias
+		end
+	end
+	return nil, name
+end
+
+function Stage.hasImage(name: string): boolean
+	return (imageFor(name)) ~= nil
+end
+
+-- name: key in Config.Sprites / Config.Images. face: "right" or "left".
+-- tint: for images, ImageColor3 (silhouettes); for sprites, every key
+-- painted that colour. colors: palette overrides (sprites only).
+function Stage.character(name: string, opts: { colors: { [string]: Color3 }?, face: string?, tint: Color3? }?): GuiObject
+	local o = opts or {}
+	local id, imageName = imageFor(name)
+	if id then
+		local img = Instance.new("ImageLabel")
+		img.Name = "Character"
+		img.BackgroundTransparency = 1
+		img.Image = id
+		img.ScaleType = Enum.ScaleType.Fit
+		img.ResampleMode = Enum.ResamplerMode.Pixelated
+		if o.tint then
+			img.ImageColor3 = o.tint
+		end
+		local native = Config.ImageFacing[imageName] or "right"
+		if o.face and o.face ~= native then
+			-- Negative rect size mirrors the image horizontally.
+			img.ImageRectOffset = Vector2.new(1024, 0)
+			img.ImageRectSize = Vector2.new(-1024, 1024)
+		end
+		local aspect = Instance.new("UIAspectRatioConstraint")
+		aspect.AspectRatio = 1
+		aspect.Parent = img
+		return img
+	end
+	local rows = Config.Sprites[name]
+	if o.face == "left" then
+		local mirrored = {}
+		for i, row in rows do
+			mirrored[i] = string.reverse(row)
+		end
+		rows = mirrored
+	end
+	local colors = if o.tint then Pixel.silhouetteColors(rows, o.tint) else Pixel.colorsWith(Config.SpriteColors, o.colors)
+	return Pixel.sprite(rows, colors)
+end
+
+-- Places a character by height (share of the parent's height).
+function Stage.placeCharacter(obj: GuiObject, parent: Instance, anchor: Vector2, pos: UDim2, height: number, z: number?)
+	obj.Parent = parent
+	-- Images include some empty margin around the figure, so draw them taller.
+	local h = if obj:IsA("ImageLabel") then height * 1.25 else height
+	Stage.place(obj, anchor, pos, UDim2.fromScale(1, h), z)
+end
+
+function Stage.setTransparency(obj: GuiObject, t: number)
+	if obj:IsA("ImageLabel") then
+		obj.ImageTransparency = t
+	else
+		Pixel.setSpriteTransparency(obj, t)
+	end
+end
+
+function Stage.fade(obj: GuiObject, time: number, t: number)
+	if obj:IsA("ImageLabel") then
+		Pixel.tween(obj, time, { ImageTransparency = t })
+	else
+		Pixel.fadeSprite(obj, time, t)
+	end
+end
+
+---------------------------------------------------------------------------
+-- Attack effects: illustrated images from Config.Images (Fx*), animated
+-- with tweens. Each falls back to a pixel-block effect when no image is set.
+---------------------------------------------------------------------------
+
+local function fxImage(name: string, parent: Instance, at: Vector2, height: number, z: number, flip: boolean?): ImageLabel?
+	local id = Config.Images[name]
+	if not id or id == "" then
+		return nil
+	end
+	local img = Instance.new("ImageLabel")
+	img.Name = name
+	img.BackgroundTransparency = 1
+	img.Image = id
+	img.ScaleType = Enum.ScaleType.Fit
+	img.ResampleMode = Enum.ResamplerMode.Pixelated
+	img.AnchorPoint = Vector2.new(0.5, 0.5)
+	img.Position = UDim2.fromScale(at.X, at.Y)
+	img.Size = UDim2.fromScale(1, height)
+	img.ZIndex = z
+	local size = Config.ImageSizes[name] or Vector2.new(1024, 1024)
+	if flip then
+		img.ImageRectOffset = Vector2.new(size.X, 0)
+		img.ImageRectSize = Vector2.new(-size.X, size.Y)
+	end
+	local aspect = Instance.new("UIAspectRatioConstraint")
+	aspect.AspectRatio = size.X / size.Y
+	aspect.Parent = img
+	img.Parent = parent
+	return img
+end
+
+-- A melee effect that snaps in, sweeps a little and fades at a point.
+function Stage:slashFx(parent: GuiObject, name: string, at: Vector2, height: number, color: Color3, flip: boolean?)
+	local img = fxImage(name, parent, at, height * 0.6, 9, flip)
+	if img then
+		img.Rotation = if flip then 25 else -25
+		Pixel.tween(img, 0.16, { Size = UDim2.fromScale(1, height), Rotation = 0 }, Enum.EasingStyle.Quad)
+		task.delay(0.16, function()
+			Pixel.tween(img, 0.22, { ImageTransparency = 1, Size = UDim2.fromScale(1, height * 1.1) })
+			task.delay(0.22, function()
+				img:Destroy()
+			end)
+		end)
+	else
+		self:burst(parent, at, color, 14)
+	end
+end
+
+-- A projectile that flies from one point to another, then bursts.
+function Stage:projectileFx(parent: GuiObject, name: string, from: Vector2, to: Vector2, height: number, time: number, color: Color3, flip: boolean?)
+	local img = fxImage(name, parent, from, height, 9, flip)
+	if img then
+		Pixel.tween(img, time, { Position = UDim2.fromScale(to.X, to.Y) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		task.delay(time, function()
+			Pixel.tween(img, 0.15, { ImageTransparency = 1, Size = UDim2.fromScale(1, height * 1.4) })
+			task.delay(0.15, function()
+				img:Destroy()
+			end)
+		end)
+	else
+		local wave = Pixel.sprite(Pixel.crescent(24, "k", "C"), Pixel.colorsWith(Config.SpriteColors, { k = color, C = Config.Palette.White }), parent)
+		if flip then
+			wave.Rotation = 180
+		end
+		Stage.place(wave, Vector2.new(0.5, 0.5), UDim2.fromScale(from.X, from.Y), UDim2.fromScale(height, height), 9)
+		Pixel.tween(wave, time, { Position = UDim2.fromScale(to.X, to.Y) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		task.delay(time, function()
+			wave:Destroy()
+		end)
+	end
+	task.delay(time, function()
+		self:impactFx(parent, to, height * 0.8, color)
+	end)
+end
+
+-- A hit burst.
+function Stage:impactFx(parent: GuiObject, at: Vector2, height: number, color: Color3)
+	local img = fxImage("FxImpact", parent, at, height * 0.5, 10)
+	if img then
+		Pixel.tween(img, 0.12, { Size = UDim2.fromScale(1, height) }, Enum.EasingStyle.Back)
+		task.delay(0.12, function()
+			Pixel.tween(img, 0.25, { ImageTransparency = 1 })
+			task.delay(0.25, function()
+				img:Destroy()
+			end)
+		end)
+	end
+	self:burst(parent, at, color, 12)
 end
 
 -- Waits up to `seconds`, returning early if `isDone()` becomes true.

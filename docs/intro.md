@@ -81,6 +81,14 @@ choice stick:
 If any script error happens anywhere in the flow, it's caught, logged with `warn`, and `finish(nil)`
 closes the overlay so the player is never stuck behind it.
 
+## Illustrated art
+
+The characters, battle background and attack effects are original images generated with ForgeGUI and uploaded to the owner's Roblox account. Their IDs are in `Config.Images`.
+- **Fallback:** any entry left as `""` falls back to the pixel-block sprite of the same name.
+- **Mirroring:** images are flipped through a negative `ImageRectSize` so the player side faces right and the rival faces left (`Config.ImageFacing`).
+- **Effects:** `FxSlash`, `FxCrescent`, `FxArrow`, `FxPaleBlade`, `FxClaw` and `FxImpact` are animated with tweens by `Stage:slashFx`, `Stage:projectileFx` and `Stage:impactFx`. Slashes snap in, sweep and fade. Projectiles fly to the target and end in an impact burst.
+- **Customization:** illustrated races only offer AURA for now, because a painted image can't have per-part palette swaps. Real hair and outfit choices need one image per variant.
+
 ## Limits
 
 - There are no image assets. Everything is drawn with GUI Frames (merged horizontal runs) and

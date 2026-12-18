@@ -25,7 +25,18 @@ export type Result = {
 function Customize.run(stage: any, raceIndex: number): Result
 	stage:setCinematic(false)
 	local race = Config.Races[raceIndex]
+	-- Illustrated races can't have per-part palette swaps (they are painted
+	-- images), so only the aura option applies to them for now.
 	local options = race.Options
+	if Stage.hasImage(race.Sprite) then
+		local auraOnly = {}
+		for _, option in race.Options do
+			if option.Key == "aura" then
+				table.insert(auraOnly, option)
+			end
+		end
+		options = auraOnly
+	end
 	local scene = stage:newScene(P.Black)
 	Stage.gradient(scene, P.Black, Color3.fromRGB(24, 22, 30))
 
@@ -76,7 +87,7 @@ function Customize.run(stage: any, raceIndex: number): Result
 	raceStroke.Color = Color3.new(0, 0, 0)
 	raceStroke.Parent = raceBanner
 
-	local previewSprite: Frame? = nil
+	local previewSprite: GuiObject? = nil
 	local function rebuildPreview()
 		if previewSprite then
 			previewSprite:Destroy()

@@ -39,12 +39,23 @@ CombatConfig.Races = {
 		Finisher = { Name = "CRESCENT WAVE", Damage = { 44, 52 } },
 		-- Look while released: a different sprite and/or colour overrides.
 		ReleasedSprite = "ReaperReleased",
+		-- Attack effects: "slash" plays at the target, "shot" flies to it.
+		Fx = {
+			Strike = { kind = "slash", image = "FxSlash" },
+			Skill = { kind = "shot", image = "FxCrescent", size = 0.3 },
+			Finisher = { kind = "shot", image = "FxCrescent", size = 0.6, count = 1 },
+		},
 		ReleasedColors = {},
 	},
 	Hollow = {
 		Skill = { Name = "RAVAGE", Damage = { 14, 18 }, Sp = 15, Heal = 10 },
 		-- Release turns the Hollow into its evolved arrancar form.
 		ReleaseName = "EVOLVE",
+		Fx = {
+			Strike = { kind = "slash", image = "FxClaw" },
+			Skill = { kind = "slash", image = "FxClaw", size = 0.45 },
+			Finisher = { kind = "shot", image = "FxCrescent", size = 0.55, count = 2 },
+		},
 		Finisher = { Name = "CRIMSON ROAR", Damage = { 40, 48 }, Heal = 15 },
 		ReleasedSprite = "Arrancar",
 		ReleasedColors = {},
@@ -52,6 +63,11 @@ CombatConfig.Races = {
 	Quincy = {
 		Skill = { Name = "LIGHT ARROW", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35 },
 		ReleaseName = "ASCEND",
+		Fx = {
+			Strike = { kind = "shot", image = "FxArrow", size = 0.12 },
+			Skill = { kind = "shot", image = "FxArrow", size = 0.2 },
+			Finisher = { kind = "shot", image = "FxArrow", size = 0.22, count = 5 },
+		},
 		Finisher = { Name = "STAR VOLLEY", Damage = { 46, 54 } },
 		ReleasedSprite = nil,
 		ReleasedColors = { W = Color3.fromRGB(220, 240, 255), E = Color3.fromRGB(170, 230, 255), A = Color3.fromRGB(255, 255, 255), h = Color3.fromRGB(230, 240, 255) },
@@ -63,6 +79,8 @@ CombatConfig.Races = {
 CombatConfig.Boss = {
 	Name = "THE SOVEREIGN",
 	MaxHp = 260,
+	-- The Sovereign's attacks fly at the player as pale-light blasts.
+	Fx = { kind = "shot", image = "FxPaleBlade", size = 0.25 },
 	GuardedMultiplier = 0, -- ordinary attacks while guarded
 	ReleasedThroughGuard = 0.5, -- released attacks while guarded
 	-- Moves the boss can use. Intent text is shown a turn ahead so the

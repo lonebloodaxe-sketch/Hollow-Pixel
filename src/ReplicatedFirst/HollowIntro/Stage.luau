@@ -579,6 +579,184 @@ function Stage.button(parent: Instance, text: string, pos: UDim2, size: UDim2, z
 	return b, stroke
 end
 
+---------------------------------------------------------------------------
+-- Characters: illustrated image when Config.Images has one, else the
+-- pixel-block sprite. Both keep their aspect and are sized by height.
+---------------------------------------------------------------------------
+
+local function imageFor(name: string): (string?, string)
+	local id = Config.Images[name]
+	if id and id ~= "" then
+		return id, name
+	end
+	local alias = Config.ImageAliases[name]
+	if alias then
+		local aliasId = Config.Images[alias]
+		if aliasId and aliasId ~= "" then
+			return aliasId, alias
+		end
+	end
+	return nil, name
+end
+
+function Stage.hasImage(name: string): boolean
+	return (imageFor(name)) ~= nil
+end
+
+-- name: key in Config.Sprites / Config.Images. face: "right" or "left".
+-- tint: for images, ImageColor3 (silhouettes); for sprites, every key
+-- painted that colour. colors: palette overrides (sprites only).
+function Stage.character(name: string, opts: { colors: { [string]: Color3 }?, face: string?, tint: Color3? }?): GuiObject
+	local o = opts or {}
+	local id, imageName = imageFor(name)
+	if id then
+		local img = Instance.new("ImageLabel")
+		img.Name = "Character"
+		img.BackgroundTransparency = 1
+		img.Image = id
+		img.ScaleType = Enum.ScaleType.Fit
+		img.ResampleMode = Enum.ResamplerMode.Pixelated
+		if o.tint then
+			img.ImageColor3 = o.tint
+		end
+		local native = Config.ImageFacing[imageName] or "right"
+		if o.face and o.face ~= native then
+			-- Negative rect size mirrors the image horizontally.
+			img.ImageRectOffset = Vector2.new(1024, 0)
+			img.ImageRectSize = Vector2.new(-1024, 1024)
+		end
+		local aspect = Instance.new("UIAspectRatioConstraint")
+		aspect.AspectRatio = 1
+		aspect.Parent = img
+		return img
+	end
+	local rows = Config.Sprites[name]
+	if o.face == "left" then
+		local mirrored = {}
+		for i, row in rows do
+			mirrored[i] = string.reverse(row)
+		end
+		rows = mirrored
+	end
+	local colors = if o.tint then Pixel.silhouetteColors(rows, o.tint) else Pixel.colorsWith(Config.SpriteColors, o.colors)
+	return Pixel.sprite(rows, colors)
+end
+
+-- Places a character by height (share of the parent's height).
+function Stage.placeCharacter(obj: GuiObject, parent: Instance, anchor: Vector2, pos: UDim2, height: number, z: number?)
+	obj.Parent = parent
+	-- Images include some empty margin around the figure, so draw them taller.
+	local h = if obj:IsA("ImageLabel") then height * 1.25 else height
+	Stage.place(obj, anchor, pos, UDim2.fromScale(1, h), z)
+end
+
+function Stage.setTransparency(obj: GuiObject, t: number)
+	if obj:IsA("ImageLabel") then
+		obj.ImageTransparency = t
+	else
+		Pixel.setSpriteTransparency(obj, t)
+	end
+end
+
+function Stage.fade(obj: GuiObject, time: number, t: number)
+	if obj:IsA("ImageLabel") then
+		Pixel.tween(obj, time, { ImageTransparency = t })
+	else
+		Pixel.fadeSprite(obj, time, t)
+	end
+end
+
+---------------------------------------------------------------------------
+-- Attack effects: illustrated images from Config.Images (Fx*), animated
+-- with tweens. Each falls back to a pixel-block effect when no image is set.
+---------------------------------------------------------------------------
+
+local function fxImage(name: string, parent: Instance, at: Vector2, height: number, z: number, flip: boolean?): ImageLabel?
+	local id = Config.Images[name]
+	if not id or id == "" then
+		return nil
+	end
+	local img = Instance.new("ImageLabel")
+	img.Name = name
+	img.BackgroundTransparency = 1
+	img.Image = id
+	img.ScaleType = Enum.ScaleType.Fit
+	img.ResampleMode = Enum.ResamplerMode.Pixelated
+	img.AnchorPoint = Vector2.new(0.5, 0.5)
+	img.Position = UDim2.fromScale(at.X, at.Y)
+	img.Size = UDim2.fromScale(1, height)
+	img.ZIndex = z
+	local size = Config.ImageSizes[name] or Vector2.new(1024, 1024)
+	if flip then
+		img.ImageRectOffset = Vector2.new(size.X, 0)
+		img.ImageRectSize = Vector2.new(-size.X, size.Y)
+	end
+	local aspect = Instance.new("UIAspectRatioConstraint")
+	aspect.AspectRatio = size.X / size.Y
+	aspect.Parent = img
+	img.Parent = parent
+	return img
+end
+
+-- A melee effect that snaps in, sweeps a little and fades at a point.
+function Stage:slashFx(parent: GuiObject, name: string, at: Vector2, height: number, color: Color3, flip: boolean?)
+	local img = fxImage(name, parent, at, height * 0.6, 9, flip)
+	if img then
+		img.Rotation = if flip then 25 else -25
+		Pixel.tween(img, 0.16, { Size = UDim2.fromScale(1, height), Rotation = 0 }, Enum.EasingStyle.Quad)
+		task.delay(0.16, function()
+			Pixel.tween(img, 0.22, { ImageTransparency = 1, Size = UDim2.fromScale(1, height * 1.1) })
+			task.delay(0.22, function()
+				img:Destroy()
+			end)
+		end)
+	else
+		self:burst(parent, at, color, 14)
+	end
+end
+
+-- A projectile that flies from one point to another, then bursts.
+function Stage:projectileFx(parent: GuiObject, name: string, from: Vector2, to: Vector2, height: number, time: number, color: Color3, flip: boolean?)
+	local img = fxImage(name, parent, from, height, 9, flip)
+	if img then
+		Pixel.tween(img, time, { Position = UDim2.fromScale(to.X, to.Y) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		task.delay(time, function()
+			Pixel.tween(img, 0.15, { ImageTransparency = 1, Size = UDim2.fromScale(1, height * 1.4) })
+			task.delay(0.15, function()
+				img:Destroy()
+			end)
+		end)
+	else
+		local wave = Pixel.sprite(Pixel.crescent(24, "k", "C"), Pixel.colorsWith(Config.SpriteColors, { k = color, C = Config.Palette.White }), parent)
+		if flip then
+			wave.Rotation = 180
+		end
+		Stage.place(wave, Vector2.new(0.5, 0.5), UDim2.fromScale(from.X, from.Y), UDim2.fromScale(height, height), 9)
+		Pixel.tween(wave, time, { Position = UDim2.fromScale(to.X, to.Y) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		task.delay(time, function()
+			wave:Destroy()
+		end)
+	end
+	task.delay(time, function()
+		self:impactFx(parent, to, height * 0.8, color)
+	end)
+end
+
+-- A hit burst.
+function Stage:impactFx(parent: GuiObject, at: Vector2, height: number, color: Color3)
+	local img = fxImage("FxImpact", parent, at, height * 0.5, 10)
+	if img then
+		Pixel.tween(img, 0.12, { Size = UDim2.fromScale(1, height) }, Enum.EasingStyle.Back)
+		task.delay(0.12, function()
+			Pixel.tween(img, 0.25, { ImageTransparency = 1 })
+			task.delay(0.25, function()
+				img:Destroy()
+			end)
+		end)
+	end
+	self:burst(parent, at, color, 12)
+end
+
 -- Waits up to `seconds`, returning early if `isDone()` becomes true.
 function Stage.waitUntil(seconds: number, isDone: () -> boolean)
 	local stopAt = os.clock() + seconds

@@ -33,6 +33,54 @@ Config.Sounds = {
 	UiSelect = "", -- confirm in menus
 }
 
+-- Illustrated art uploaded to Roblox (rbxassetid://...). When an entry is
+-- set, that character or backdrop is drawn as an image; when it is "",
+-- the pixel-block sprite of the same name in Config.Sprites is used.
+Config.Images = {
+	Reaper = "rbxassetid://71480025137253",
+	ReaperReleased = "rbxassetid://75373043990630",
+	Sovereign = "rbxassetid://136797786629505",
+	Hollow = "rbxassetid://121887768683376",
+	Arrancar = "rbxassetid://75291483729568",
+	Quincy = "rbxassetid://92469078600370",
+	Ruins = "rbxassetid://119751266561805", -- 16:9 battle background
+	-- Attack effects (transparent images), animated in code.
+	FxSlash = "rbxassetid://96412240681429", -- sword arc
+	FxCrescent = "rbxassetid://112263087863570", -- flying crimson crescent wave
+	FxArrow = "rbxassetid://125807859244149", -- light arrow
+	FxPaleBlade = "rbxassetid://114700665168850", -- the Sovereign's pale-light blast
+	FxClaw = "rbxassetid://139098068170686", -- hollow claw marks
+	FxImpact = "rbxassetid://98445262712517", -- hit burst
+}
+
+-- Pixel size of each uploaded image (for aspect ratio and mirroring).
+-- Anything not listed is treated as 1024 x 1024.
+Config.ImageSizes = {
+	Ruins = Vector2.new(1376, 768),
+	FxSlash = Vector2.new(1672, 941),
+	FxCrescent = Vector2.new(1536, 1024),
+	FxArrow = Vector2.new(1672, 941),
+	FxPaleBlade = Vector2.new(1672, 941),
+	FxClaw = Vector2.new(1448, 1086),
+	FxImpact = Vector2.new(1254, 1254),
+}
+
+-- Poses that have no image of their own reuse another character's image.
+Config.ImageAliases = {
+	ReaperStrike = "Reaper",
+}
+
+-- Which way each image faces. Images are flipped so the player side
+-- faces right and the rival faces left.
+Config.ImageFacing = {
+	Reaper = "right",
+	ReaperReleased = "right",
+	Sovereign = "left",
+	Hollow = "left",
+	Arrancar = "left",
+	Quincy = "right",
+}
+
 -- Optional server hook. If a RemoteEvent with this name exists in
 -- ReplicatedStorage when the player confirms, the selection is sent to it.
 -- Nothing in this project creates it yet; see docs/intro.md.
