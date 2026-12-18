@@ -1,99 +1,170 @@
-# Intro, race select and customization
+# Intro, race select and the universal avatar
 
-All of this lives in `src/ReplicatedFirst/HollowIntro` (a LocalScript in ReplicatedFirst,
-so it shows before the rest of the game loads).
+All of this lives in `src/ReplicatedFirst/HollowIntro`. It is a LocalScript in ReplicatedFirst,
+so it shows before the rest of the game loads.
 
 | File | Role |
 | ---- | ---- |
-| `init.client.luau` | Orchestrates the flow, skip, error fallback and completion signal. |
-| `Config.luau` | All data: text, timing, palette, sprites, rain, races, customization options, sounds, hints. |
-| `Pixel.luau` | Pixel-art toolkit: sprites from strings, palette swaps, silhouettes, circles, crescents, rings, ruins, dunes, skyline. |
-| `Stage.luau` | The ScreenGui and shared effects: scenes, flash, shake, particles, bursts, shockwaves, rain, labels, panels, buttons, input actions. |
-| `Battle.luau` | Title card and the opening fight. |
-| `RaceSelect.luau` | Race cards (Shinigami, Hollow, Quincy), card backdrops, race sprites. |
-| `Customize.luau` | Customization for the chosen race. |
+| `init.client.luau` | Runs the flow, skip, the error fallback and the completion signal. |
+| `Config.luau` | All tunable data: text, timing, clash meeting points, palette, image ids, races, avatar options and colours, animation id slots, sounds, hints. |
+| `Pixel.luau` | Pixel-art toolkit: sprites from strings, palette swaps, silhouettes and procedural shapes. |
+| `Stage.luau` | The ScreenGui and shared effects: scenes, flash, shake, particles, shockwaves, rain with freeze holes, labels, panels, buttons, input actions, image characters and attack FX. |
+| `Battle.luau` | The title and KAZEA's opening with the CLASH button. `buildRuins` is also used by combat. |
+| `RaceSelect.luau` | Emblem race cards, race environments and the select/confirm/back flow. |
+| `Customize.luau` | Universal avatar customization, themed by the chosen race. |
+| `Avatar.luau` | Composes and animates the universal avatar (idle and slash frames). Also holds the animation-id integration point. |
+| `AvatarArt.luau` | Pixel data for the avatar: body poses, hair styles, coat and scarf overlays. |
 
-## Sequence
+## Flow
 
-The cast and staging are original. KAZE is the player-side swordsman and THE SOVEREIGN is an
-ivory-and-gold crowned emperor. The mood is a lone swordsman facing an untouchable ruler in
-rain over a freshly ruined city. No shots, choreography or text are taken from the reference
-recordings.
+1. Title over the illustrated map.
+2. KAZEA's opening on the illustrated rainy sky, with the CLASH button.
+3. Race select: Shinigami, Hollow or Arrancar.
+4. Universal avatar customization. You can go back to race select from here.
+5. Finish: the overlay fades out, CoreGui comes back, and `IntroFinished` is set.
 
-| # | Beat | Config.Timing |
-| - | ---- | ------------- |
-| 1 | **Title card.** HOLLOW PIXEL stamps in over light rain, then the subtitle appears. Any key shortens the hold. | `TitleStamp`, `TitleHold` |
-| 2 | **Cut to black.** | `CutToBlack` |
-| 3 | **Reveal.** A storm sky over two parallax layers of broken white walls with dark roof caps, plus smoke, embers and heavy diagonal rain. KAZE hovers mid-air and lightning flashes. | `Reveal` |
-| 4 | **The rival.** After the next lightning flash, THE SOVEREIGN is simply standing on the ruins, pale-blue blade glowing, name tag shown. | `RivalArrives` |
-| 5 | **Blocked strike.** KAZE lunges. Sparks and a shockwave, but the Sovereign doesn't move, and KAZE is knocked back. | `BlockedStrike` |
-| 6 | **Release.** The screen sinks to black, KAZE turns into a white silhouette, RELEASE stamps in, and he reappears in his released form (white hair, crimson-lined half-cape, burning blade). The rain around him is pushed away. | `Release` |
-| 7 | **Flash step.** KAZE vanishes, leaving crimson afterimages. The rain in a ring around him freezes pale and blinks out, and the hole stays empty. He reappears in front of the Sovereign and clears another hole. | `FlashStep`, `Config.Rain.FreezeRadius` |
-| 8 | **Final clash.** A crimson crescent hits the pale blade, followed by a one-frame impact (white world, black silhouettes), all rain cleared, a big shockwave and shake. | `FinalClash` |
-| 9 | **White-out**, fading into race select. | `WhiteOut` |
+SKIP (top-right button, Tab or gamepad Y) jumps from 1 or 2 straight to race select. Race select
+and customization can't be skipped. Every timed wait has a ceiling, and any script error closes the
+overlay, so the player can never get stuck.
 
-SKIP (top-right button, Tab, or gamepad Y) jumps from steps 1 to 9 straight to race select.
+## 1. Title
 
-## Race select
+The title is kept restrained.
+- The illustrated map (`Config.Images.Ruins`) rises out of black and stays half-veiled under light rain.
+- Two hairlines draw out from the centre and HOLLOW PIXEL fades in. The subtitle follows.
+- PRESS ANY KEY breathes slowly. Any key moves on. If nobody presses, it moves on by itself after `TitlePromptMax`.
+- There is no shake or stamping. The fade back to black is quiet.
 
-Arrancar is not a starting race. It is the Hollow's evolved form (`Config.Races` Hollow `Evolution = "Arrancar"`). In the combat prototype, the Hollow's Release (EVOLVE) turns it into the arrancar. A future progression system can make that evolution permanent.
+Timing: `TitleFade`, `TitleHold`, `TitlePromptMax`.
 
-There are three cards, each with its own backdrop, sprite and accent colour:
+## 2. KAZEA's opening
 
-| Race | Backdrop | Accent |
-| ---- | -------- | ------ |
-| Shinigami | moonlit ruined city | spirit blue |
-| Hollow | night desert, crescent moon | crimson |
-| Quincy | night city under pale-blue light columns | sky blue |
+The opening is about KAZEA. The cast, staging and UI are original. The reference recordings were
+used only for mood (a lone swordsman, a ruler who doesn't move, rain over ruins). No shots,
+choreography, text or layouts were copied.
 
-- **Focus:** the card lifts, loses its dim overlay and gets a thick accent border. A glow blooms behind it, and the whole screen and the heading tint to that race.
-- **Select:** an accent-coloured flash, the glow goes full, and particles rise. Then it moves on to customization.
-- **Controls:** mouse hover to focus and click to choose. Arrows, A/D or the D-pad move the focus. Enter, Space or gamepad A choose. On touch, the first tap focuses and the second chooses.
+| # | Beat | Config |
+| - | ---- | ------ |
+| 1 | The illustrated **rainy sky** (`Images.SkyRain`) opens out of black and drifts slowly. Heavy rain, embers below, lightning. | `SkyReveal` |
+| 2 | **KAZEA flash-steps in** mid-air above the ruins. Speed lines, a hole frozen in the rain, crimson afterimages. Then a hover bob. | `HeroArrive` |
+| 3 | **Name card**: a hairline draws out, KAZEA types in, then the epithet. | `NameCard`, `HeroName`, `HeroEpithet` |
+| 4 | **THE SOVEREIGN** is simply there after the next lightning strike, with his own name card. | `RivalArrives`, `RivalName`, `RivalEpithet` |
+| 5 | **The CLASH button.** See below. | `ClashPromptAuto`, `ClashButton`, `ClashLabel`, `ClashHint` |
+| 6 | **Flash-step exchanges** above the ruins. Both fighters vanish (afterimages, rain holes, speed lines) and appear blade-to-blade at each meeting point: sparks, a slash arc, a shockwave, a brief flash. | `Exchange`, `Config.Clash.Exchanges` |
+| 7 | **Release.** The sky sinks to black, KAZEA burns crimson, RELEASE types in, and the released form appears. | `Release` |
+| 8 | **Final collision.** A crimson crescent meets the Sovereign's pale blade. Then a one-frame impact (white world, black silhouettes), the rain cleared, and a big shockwave. | `FinalClash` |
+| 9 | **White-out**, then one closing line on white, then race select. | `WhiteOut`, `Closing`, `ClosingLine` |
 
-## Customization
+**The CLASH button** is the only input in the opening.
+- **Appearance:** a dark panel with a crimson border scales in. Corner brackets close in on it, and a soft glow pulses behind it.
+- **Press:** click, tap, Enter, Space or gamepad A.
+- **Its own animation:** the button pops, a white blade-cut runs through it, the brackets fly out, and the panel collapses into a hairline that runs across the whole screen with a flash.
+- **Auto-press:** if nobody presses it, it presses itself after `ClashPromptAuto` seconds.
 
-- **Layout:** the left panel has CUSTOMIZE, the race badge, the option rows, CHANGE RACE and CONFIRM. On the right is a preview of the race's backdrop and sprite, with an aura glow and particles.
-- **Options** are per race, in `Config.Races[n].Options`. Each is a palette swap on a sprite colour key:
-  - Shinigami: hair, eyes, sash, aura
-  - Hollow: markings, eyes, body, aura
-  - Quincy: hair, trim, bow, aura
-  - `aura` is special: it colours the preview glow and particles.
-- **Controls:** Up/Down (W/S, D-pad) pick a row and Left/Right (A/D) change it, or click the `<` `>` buttons. Enter, Space or gamepad A confirm (on an option row this jumps to CONFIRM). Backspace or gamepad B goes back to race select, or click CHANGE RACE.
-- Going back keeps the previously chosen race focused.
+**Non-loss by design.** After CLASH the sequence is fully scripted. There is no HP, no turn state,
+no win or lose result and nothing to answer. It always ends in the white-out. The turn-based
+combat prototype is a separate script (`docs/combat.md`) that only starts after the intro finishes.
+
+## 3. Race select
+
+The three races are exactly **Shinigami, Hollow and Arrancar**. The screen shows **no characters or
+portraits**. Each race is represented only by an original illustrated emblem, its environment,
+light, fog and particles.
+
+| Race | Emblem (`Config.Images`) | Environment | Accent |
+| ---- | ------ | ----------- | ------ |
+| Shinigami | `EmblemShinigami`: blade through a crescent moon in a spirit-blue ring | moonlit ruined city | spirit blue |
+| Hollow | `EmblemHollow`: cracked bone mask with a void hole | night desert, crescent moon | crimson |
+| Arrancar | `EmblemArrancar`: half mask fused to a curved blade, fang crown | ivory palace | pale green-gold |
+
+- **Focus** (hover, arrows, A/D, D-pad):
+  - the race's environment fades in full-screen and the under-light changes to its colour;
+  - the card lifts and gets an accent border;
+  - its emblem shows in full colour with a glow and floats;
+  - the other cards' emblems go grey and dim.
+- **Select** (click, tap, Enter, Space, gamepad A): a SELECTED tag and accent corner brackets appear on the card, with a shockwave. A bar appears with **< BACK** and **CONFIRM [RACE] >**, and the hint line changes to match.
+- **Confirm** (the button, Enter or A again, or clicking the selected card again) moves on.
+- **Back** (the button, Backspace or gamepad B) undoes the selection. Moving focus to another card also clears it.
+- On touch, the first tap on a card focuses it.
+
+## 4. The universal avatar
+
+**Every race uses the same avatar.** Picking a race never swaps the body. The race only themes the
+screen: its environment behind everything, the under-light, a faint emblem behind the pedestal,
+the race name and tagline under the avatar, and a RACE badge in the panel.
+
+**How it is built** (`AvatarArt` and `Avatar`). The avatar is a detailed pixel character with a dark
+outline, shaded skin and cloth, and a sword. It is made of layers:
+
+| Layer | Choices |
+| ----- | ------- |
+| Body pose | Idle, Windup and Strike (shared by everyone) |
+| Outfit | JACKET (base), LONG COAT (coat skirt over the legs, per pose), WAR SCARF (scarf over the neck) |
+| Hair | SPIKED, SWEPT, TIED, SHORT. Each is placed from the pose's head anchor, so it follows every frame. |
+
+Colours come from `Config.Avatar`:
+- `HairColors`, `OutfitColors` and `AccentColors` are each a main colour and a shade;
+- the rest is fixed in `BaseColors`.
+
+**Animation**:
+- **Idle:** two frames, a breathing frame where the upper body sinks one pixel, switched every `IdleFrameTime`.
+- **Slash:** `Config.Avatar.Slash`, Windup then Strike, each held for its `Time`. In customization a slash arc effect plays with it.
+- All frames are built once and only shown or hidden, so animating costs nothing extra.
+
+**Rigged animation.** There is no rigged 3D character in the project, and ForgeGUI's animation
+tools were not available, so no Animation assets exist. The integration point is ready:
+1. Put Animation ids in `Config.Avatar.AnimationIds` (`Idle`, `Slash`).
+2. Call `Avatar.playRigAnimation(animator, "Idle" | "Slash")` on a rigged character's Animator.
+
+With no id or no animator it does nothing.
+
+**Customization screen.**
+- The avatar stands on a lit pedestal and is always visible. It idles, slashes on its own every
+  `PreviewSlashEvery` seconds, and slashes when clicked or tapped.
+- The left panel has these rows: HAIR, HAIR COLOR, OUTFIT, CLOTH COLOR, ACCENT. Each shows `<` `>`, its value name, a swatch for colours and a count.
+- Under the rows are **< CHANGE RACE** and **CONFIRM AVATAR**.
+- **Controls:** Up/Down (W/S, D-pad) pick a row, Left/Right (A/D) change it, or click the arrows. Enter or A confirms (on an option row it jumps to CONFIRM). Backspace or B goes back to race select.
+- The look is kept when you go back and change race.
 
 ## Completion and integration points
 
-On CONFIRM, the overlay fades out, CoreGui is restored, and:
+On CONFIRM AVATAR, the overlay fades out, CoreGui is restored, and:
 
-- The player attribute `IntroFinished` is set to `true`. This is the same signal as before.
-- `ReplicatedFirst.IntroFinished` (BindableEvent) fires with
-  `{ race = "Shinigami" | "Hollow" | "Quincy", choices = { [optionName] = index }, colors = { [key] = "#RRGGBB" } }`.
-  It fires with `nil` if the intro is disabled or crashed.
-- The player attributes `Race` and `Customization` (JSON) are set **on the client only**.
+- The player attribute `IntroFinished` is set to `true`. This signal is unchanged.
+- `ReplicatedFirst.IntroFinished` (BindableEvent) fires with the payload below, or with `nil` if the intro is disabled or failed:
+  ```lua
+  {
+    race = "Shinigami" | "Hollow" | "Arrancar",
+    look = { hair = 1, hairColor = 1, outfit = 1, outfitColor = 1, accent = 1 }, -- indices
+    appearance = { hair = "SPIKED", outfit = "JACKET", hairColor = "#RRGGBB", outfitColor = "#RRGGBB", accentColor = "#RRGGBB" },
+  }
+  ```
+- The player attributes `Race` and `Customization` (that payload as JSON) are set **on the client only**.
 
-**Nothing is saved.** The project has no server scripts, RemoteEvents or DataStores. To make the
-choice stick:
+**Nothing is saved.** The project has no server scripts, RemoteEvents or DataStores, and the intro
+never claims otherwise. To make the choice persist:
 
-1. Create a RemoteEvent named `SubmitCharacter` in ReplicatedStorage. The name is set in `Config.SubmitRemoteName`.
-2. The intro already fires it with the payload above if it exists.
-3. In a server script, validate the payload: the race must be one of the three, and each choice index must be within range for that race's options in Config. Then save it with DataStoreService and set server-side attributes.
-
-If any script error happens anywhere in the flow, it's caught, logged with `warn`, and `finish(nil)`
-closes the overlay so the player is never stuck behind it.
+1. Create a RemoteEvent named `SubmitCharacter` in ReplicatedStorage (`Config.SubmitRemoteName`). The intro already fires it with the payload if it exists.
+2. In a server script, check that `race` is one of the three, and run the look through the same range checks as `Avatar.sanitize`.
+3. Save it with DataStoreService and set server-side attributes.
 
 ## Illustrated art
 
-The characters, battle background and attack effects are original images generated with ForgeGUI and uploaded to the owner's Roblox account. Their IDs are in `Config.Images`.
-- **Fallback:** any entry left as `""` falls back to the pixel-block sprite of the same name.
-- **Mirroring:** images are flipped through a negative `ImageRectSize` so the player side faces right and the rival faces left (`Config.ImageFacing`).
-- **Effects:** `FxSlash`, `FxCrescent`, `FxArrow`, `FxPaleBlade`, `FxClaw` and `FxImpact` are animated with tweens by `Stage:slashFx`, `Stage:projectileFx` and `Stage:impactFx`. Slashes snap in, sweep and fade. Projectiles fly to the target and end in an impact burst.
-- **Customization:** illustrated races only offer AURA for now, because a painted image can't have per-part palette swaps. Real hair and outfit choices need one image per variant.
+All illustrations are original images generated with ForgeGUI and uploaded to the owner's Roblox account. Their ids are in `Config.Images`.
+
+| Key | Use |
+| --- | --- |
+| `Ruins` | the illustrated map: the title, and the combat background |
+| `SkyRain` | the rainy sky over the ruins: KAZEA's opening |
+| `Reaper`, `ReaperReleased`, `Sovereign` | the opening's two characters (KAZEA and released KAZEA, THE SOVEREIGN) |
+| `EmblemShinigami`, `EmblemHollow`, `EmblemArrancar` | the race emblems |
+| `FxSlash`, `FxCrescent`, `FxPaleBlade`, `FxClaw`, `FxImpact` (`FxArrow` unused now) | attack effects animated by `Stage:slashFx` / `projectileFx` / `impactFx` |
+
+Any image entry set to `""` falls back to pixel drawing. The universal avatar is pure pixel data
+(`AvatarArt`), so hair, outfit and colours really change it; painted images can't be palette-swapped.
 
 ## Limits
 
-- There are no image assets. Everything is drawn with GUI Frames (merged horizontal runs) and
-  gradients, so the backgrounds are procedural pixel scenes rather than painted illustrations.
-  For painted backdrops, upload images and swap the `RaceSelect.backdrop` / ruins layers for ImageLabels.
-- Customization is limited to palette swaps on the pixel sprites. There's no 3D avatar or
-  character-model system in the place yet.
-- All sound slots in `Config.Sounds` are empty, so the intro is silent until IDs are added.
+- All sound slots in `Config.Sounds` are empty, so the intro is silent until ids are added.
+- The avatar is a 2D GUI character. There is no 3D avatar or character model in the place yet (see the animation integration point above).
+- The race selection and look are client-side only and are not saved.

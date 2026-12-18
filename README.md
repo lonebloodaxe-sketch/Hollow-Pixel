@@ -6,11 +6,12 @@ A pixel-art, turn-based Roblox game about soul reapers and masked hollows.
 
 | Path | What it is |
 | --- | --- |
-| `src/ReplicatedFirst/HollowIntro/` | Intro, race select and customization. See `docs/intro.md`. |
+| `src/ReplicatedFirst/HollowIntro/` | KAZEA's opening, race select (Shinigami, Hollow, Arrancar) and the universal avatar. See `docs/intro.md`. |
 | `src/StarterPlayer/StarterPlayerScripts/HollowCombat/` | Turn-based combat prototype, First Encounter. See `docs/combat.md`. |
 | `build/HollowCombat.rbxmx` | Prebuilt combat model. Drag onto StarterPlayer > StarterPlayerScripts. |
 | `build/HollowIntro.rbxmx` | Prebuilt model of the intro. Drag into Studio onto ReplicatedFirst. |
 | `docs/intro.md` | Sequence, controls, completion signal, integration points and limits. |
+| `docs/combat.md` | Combat rules, controls and limits. |
 | `reference/` | Stills pulled from the first reference recording. |
 | `default.project.json` | Rojo project for syncing the whole game. |
 | `intro.project.json` | Rojo project that builds just the intro model. |
@@ -32,5 +33,5 @@ local player = Players.LocalPlayer
 if not player:GetAttribute("IntroFinished") then
 	player:GetAttributeChangedSignal("IntroFinished"):Wait()
 end
-print(player:GetAttribute("Race")) -- client-side only, not saved
+print(player:GetAttribute("Race")) -- "Shinigami" | "Hollow" | "Arrancar"; client-side only, not saved
 ```
