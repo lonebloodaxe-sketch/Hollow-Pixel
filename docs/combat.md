@@ -23,11 +23,11 @@ boss telegraphs its next move.
 | Action | Effect |
 | ------ | ------ |
 | STRIKE | 10–14 damage. Fills the gauge. |
-| Race skill (15 SP) | Shinigami: SPIRIT SLASH, 18–24. Hollow: RAVAGE, 14–18 and heals 10. Arrancar: VOID LANCE, 18–24, and 35% of it gets through the guard. |
+| Race skill (15 SP) | Shinigami: SPIRIT SLASH, 18–24. Hollow: RAVAGE, 14–18 and heals 10. Quincy: LIGHT ARROW, 18–24, and 35% of it gets through the guard. |
 | SPEED STEP (10 SP) | If the boss attacks this turn, you vanish (the rain around you freezes out), take nothing, and counter for 8–12. Wasted if he doesn't attack. |
 | GUARD | Halves damage taken, +12 SP, and some gauge. |
-| RELEASE | Needs a full gauge. Shinigami call it RELEASE, Hollow FRENZY and Arrancar AWAKEN. For 3 turns your attacks do ×1.5 and FINISHER replaces it in the menu. |
-| FINISHER | Only while released. CRESCENT WAVE, CRIMSON ROAR or HOLLOW FLARE, for 40–54 damage. **It breaks the Sovereign's guard for good** and ends the release. |
+| RELEASE | Needs a full gauge. Shinigami call it RELEASE, Quincy ASCEND, and a Hollow EVOLVES into its arrancar form. For 3 turns your attacks do ×1.5 and FINISHER replaces it in the menu. |
+| FINISHER | Only while released. CRESCENT WAVE, CRIMSON ROAR or STAR VOLLEY, for 40–54 damage. **It breaks the Sovereign's guard for good** and ends the release. |
 
 The gauge fills when you hit (even blocked hits), when you're hurt, and when you guard.
 

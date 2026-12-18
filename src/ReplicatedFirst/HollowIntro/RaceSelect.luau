@@ -1,4 +1,4 @@
--- Hollow Pixel: race selection (Shinigami, Hollow, Arrancar).
+-- Hollow Pixel: race selection (Shinigami, Hollow, Quincy).
 -- Three illustrated cards. The focused card's background lights up in the
 -- race's accent colour; selecting it flashes and hands the race back.
 -- Controls: mouse hover/click, tap (tap again to choose), arrow keys / A D /
@@ -39,6 +39,32 @@ function RaceSelect.backdrop(parent: GuiObject, kind: string, z: number): Frame
 		Stage.place(moon, Vector2.new(0.5, 0.5), UDim2.fromScale(0.3, 0.2), UDim2.fromScale(0.35, 0.2), z)
 		local dunes = Pixel.sprite(Pixel.dunes(40, 14, 5), C, bg)
 		Stage.place(dunes, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 1), UDim2.fromScale(1.05, 0.5), z)
+	elseif kind == "Spire" then
+		Stage.gradient(bg, Color3.fromRGB(6, 10, 28), Color3.fromRGB(30, 50, 100))
+		local rng = Random.new(9)
+		for _ = 1, 18 do
+			local star = Instance.new("Frame")
+			star.BorderSizePixel = 0
+			star.BackgroundColor3 = P.White
+			star.Size = UDim2.fromOffset(4, 4)
+			star.Position = UDim2.fromScale(rng:NextNumber(0, 1), rng:NextNumber(0, 0.5))
+			star.ZIndex = z
+			star.Parent = bg
+		end
+		for i = 0, 2 do
+			local column = Instance.new("Frame")
+			column.BorderSizePixel = 0
+			column.AnchorPoint = Vector2.new(0.5, 1)
+			column.Position = UDim2.fromScale(0.2 + i * 0.3, 1)
+			column.Size = UDim2.fromScale(0.08, 0.9)
+			column.ZIndex = z
+			column.Parent = bg
+			local g = Stage.gradient(column, Color3.fromRGB(170, 230, 255), Color3.fromRGB(60, 120, 230))
+			g.Transparency = NumberSequence.new(1, 0.2)
+		end
+		local spireColors = Pixel.colorsWith(C, { G = Color3.fromRGB(200, 210, 230), x = Color3.fromRGB(130, 140, 170) })
+		local city = Pixel.sprite(Pixel.ruins(40, 12, 17), spireColors, bg)
+		Stage.place(city, Vector2.new(0.5, 1), UDim2.fromScale(0.5, 1), UDim2.fromScale(1.05, 0.4), z)
 	else -- "Palace"
 		Stage.gradient(bg, Color3.fromRGB(20, 20, 30), Color3.fromRGB(80, 78, 74))
 		local dome = Pixel.sprite(Pixel.circle(20, "V", "v"), C, bg)

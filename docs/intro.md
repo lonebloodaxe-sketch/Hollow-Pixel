@@ -10,7 +10,7 @@ so it shows before the rest of the game loads).
 | `Pixel.luau` | Pixel-art toolkit: sprites from strings, palette swaps, silhouettes, circles, crescents, rings, ruins, dunes, skyline. |
 | `Stage.luau` | The ScreenGui and shared effects: scenes, flash, shake, particles, bursts, shockwaves, rain, labels, panels, buttons, input actions. |
 | `Battle.luau` | Title card and the opening fight. |
-| `RaceSelect.luau` | Race cards (Shinigami, Hollow, Arrancar), card backdrops, race sprites. |
+| `RaceSelect.luau` | Race cards (Shinigami, Hollow, Quincy), card backdrops, race sprites. |
 | `Customize.luau` | Customization for the chosen race. |
 
 ## Sequence
@@ -36,13 +36,15 @@ SKIP (top-right button, Tab, or gamepad Y) jumps from steps 1 to 9 straight to r
 
 ## Race select
 
+Arrancar is not a starting race. It is the Hollow's evolved form (`Config.Races` Hollow `Evolution = "Arrancar"`). In the combat prototype, the Hollow's Release (EVOLVE) turns it into the arrancar. A future progression system can make that evolution permanent.
+
 There are three cards, each with its own backdrop, sprite and accent colour:
 
 | Race | Backdrop | Accent |
 | ---- | -------- | ------ |
 | Shinigami | moonlit ruined city | spirit blue |
 | Hollow | night desert, crescent moon | crimson |
-| Arrancar | white pillars and dome | ivory |
+| Quincy | night city under pale-blue light columns | sky blue |
 
 - **Focus:** the card lifts, loses its dim overlay and gets a thick accent border. A glow blooms behind it, and the whole screen and the heading tint to that race.
 - **Select:** an accent-coloured flash, the glow goes full, and particles rise. Then it moves on to customization.
@@ -54,7 +56,7 @@ There are three cards, each with its own backdrop, sprite and accent colour:
 - **Options** are per race, in `Config.Races[n].Options`. Each is a palette swap on a sprite colour key:
   - Shinigami: hair, eyes, sash, aura
   - Hollow: markings, eyes, body, aura
-  - Arrancar: hair, mask eye, sash, aura
+  - Quincy: hair, trim, bow, aura
   - `aura` is special: it colours the preview glow and particles.
 - **Controls:** Up/Down (W/S, D-pad) pick a row and Left/Right (A/D) change it, or click the `<` `>` buttons. Enter, Space or gamepad A confirm (on an option row this jumps to CONFIRM). Backspace or gamepad B goes back to race select, or click CHANGE RACE.
 - Going back keeps the previously chosen race focused.
@@ -65,7 +67,7 @@ On CONFIRM, the overlay fades out, CoreGui is restored, and:
 
 - The player attribute `IntroFinished` is set to `true`. This is the same signal as before.
 - `ReplicatedFirst.IntroFinished` (BindableEvent) fires with
-  `{ race = "Shinigami" | "Hollow" | "Arrancar", choices = { [optionName] = index }, colors = { [key] = "#RRGGBB" } }`.
+  `{ race = "Shinigami" | "Hollow" | "Quincy", choices = { [optionName] = index }, colors = { [key] = "#RRGGBB" } }`.
   It fires with `nil` if the intro is disabled or crashed.
 - The player attributes `Race` and `Customization` (JSON) are set **on the client only**.
 

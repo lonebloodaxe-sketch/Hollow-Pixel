@@ -119,6 +119,8 @@ Config.SpriteColors = {
 	D = P.Roof,
 	x = P.WallShade,
 	n = P.Sand,
+	E = Color3.fromRGB(60, 120, 230), -- Quincy trim
+	A = Color3.fromRGB(170, 230, 255), -- bow of light
 }
 
 Config.Sprites = {}
@@ -270,6 +272,30 @@ Config.Sprites.Arrancar = {
 	"..BBB...BBB...",
 }
 
+-- A quincy: white coat with blue trim, bow of light in the right hand.
+Config.Sprites.Quincy = {
+	"....hhhh......",
+	"...hhhhhh....A",
+	"..hhssssh...A.",
+	"...skssks...A.",
+	"....ssss....A.",
+	"...WWEEWW...A.",
+	"..WWWEEWWWssA.",
+	".WWWWWEWWWW.A.",
+	".WW.WWWW.WW.A.",
+	".Ws.WWWW.....A",
+	"....WWWW......",
+	"...WWWWWW.....",
+	"...WEWWWEW....",
+	"..WWWWWWWWW...",
+	"..WWWWWWWWW...",
+	"..WEW..WEW....",
+	"..WWW..WWW....",
+	"..WW....WW....",
+	"..EE....EE....",
+	".EEE....EEE...",
+}
+
 -- Races offered after the intro. Exactly these three.
 -- Sprite: key in Config.Sprites. Colors: sprite colour overrides for this
 -- race's default look. Accent: the colour its card lights up with.
@@ -302,6 +328,9 @@ Config.Races = {
 	{
 		Id = "Hollow",
 		Name = "HOLLOW",
+		-- Hollows can later evolve into an arrancar (Config.Sprites.Arrancar);
+		-- the combat prototype uses that form as the Hollow's Release.
+		Evolution = "Arrancar",
 		Tagline = "HUNGER BEHIND A WHITE MASK",
 		Sprite = "Hollow",
 		Accent = P.Crimson,
@@ -323,25 +352,25 @@ Config.Races = {
 		},
 	},
 	{
-		Id = "Arrancar",
-		Name = "ARRANCAR",
-		Tagline = "A HOLLOW THAT TORE OFF ITS MASK",
-		Sprite = "Arrancar",
-		Accent = P.Ivory,
-		Backdrop = "Palace",
-		Colors = { h = Color3.fromRGB(30, 34, 50) },
+		Id = "Quincy",
+		Name = "QUINCY",
+		Tagline = "ARCHER OF GATHERED SPIRIT LIGHT",
+		Sprite = "Quincy",
+		Accent = Color3.fromRGB(120, 190, 255),
+		Backdrop = "Spire",
+		Colors = { h = Color3.fromRGB(28, 32, 60) },
 		Options = {
 			{ Name = "HAIR", Key = "h", Choices = {
-				Color3.fromRGB(30, 34, 50), Color3.fromRGB(230, 230, 240), Color3.fromRGB(60, 140, 110), Color3.fromRGB(170, 60, 120),
+				Color3.fromRGB(28, 32, 60), Color3.fromRGB(230, 230, 240), Color3.fromRGB(240, 200, 90), Color3.fromRGB(120, 60, 40),
 			} },
-			{ Name = "MASK EYE", Key = "R", Choices = {
-				P.Blood, P.Spirit, P.Gold, Color3.fromRGB(60, 220, 120),
+			{ Name = "TRIM", Key = "E", Choices = {
+				Color3.fromRGB(60, 120, 230), P.Gold, Color3.fromRGB(110, 70, 180), Color3.fromRGB(40, 40, 50),
 			} },
-			{ Name = "SASH", Key = "B", Choices = {
-				P.Robe, P.Blood, Color3.fromRGB(110, 70, 180), P.Gold,
+			{ Name = "BOW", Key = "A", Choices = {
+				Color3.fromRGB(170, 230, 255), P.Gold, Color3.fromRGB(200, 160, 255), P.White,
 			} },
 			{ Name = "AURA", Key = "aura", Choices = {
-				P.Ivory, Color3.fromRGB(60, 220, 120), P.Crimson, P.Spirit,
+				Color3.fromRGB(120, 190, 255), P.White, P.Gold, Color3.fromRGB(150, 90, 255),
 			} },
 		},
 	},

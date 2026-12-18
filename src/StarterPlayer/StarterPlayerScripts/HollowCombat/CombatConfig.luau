@@ -43,17 +43,18 @@ CombatConfig.Races = {
 	},
 	Hollow = {
 		Skill = { Name = "RAVAGE", Damage = { 14, 18 }, Sp = 15, Heal = 10 },
-		ReleaseName = "FRENZY",
+		-- Release turns the Hollow into its evolved arrancar form.
+		ReleaseName = "EVOLVE",
 		Finisher = { Name = "CRIMSON ROAR", Damage = { 40, 48 }, Heal = 15 },
-		ReleasedSprite = nil,
-		ReleasedColors = { k = Color3.fromRGB(90, 8, 20), R = Color3.fromRGB(255, 48, 64), Y = Color3.fromRGB(255, 240, 200) },
+		ReleasedSprite = "Arrancar",
+		ReleasedColors = {},
 	},
-	Arrancar = {
-		Skill = { Name = "VOID LANCE", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35 },
-		ReleaseName = "AWAKEN",
-		Finisher = { Name = "HOLLOW FLARE", Damage = { 46, 54 } },
+	Quincy = {
+		Skill = { Name = "LIGHT ARROW", Damage = { 18, 24 }, Sp = 15, Pierce = 0.35 },
+		ReleaseName = "ASCEND",
+		Finisher = { Name = "STAR VOLLEY", Damage = { 46, 54 } },
 		ReleasedSprite = nil,
-		ReleasedColors = { w = Color3.fromRGB(255, 236, 236), B = Color3.fromRGB(255, 48, 64), h = Color3.fromRGB(240, 240, 250) },
+		ReleasedColors = { W = Color3.fromRGB(220, 240, 255), E = Color3.fromRGB(170, 230, 255), A = Color3.fromRGB(255, 255, 255), h = Color3.fromRGB(230, 240, 255) },
 	},
 }
 
